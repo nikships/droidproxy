@@ -12,6 +12,17 @@ actor OAuthUsageCache {
         var usage: OAuthAccountUsage
         var nextAttemptAt: Date
         var rateLimitFailures: Int
+        /// The credential file write time the sample was fetched with. An error from an
+        /// older credential says nothing about the current one.
+        var credentialModifiedAt: Date? = nil
+
+        /// An error fetched with a credential the account no longer has (before a re-login) is
+        /// refetched at once. A rate limit belongs to the account, so its backoff stands, and a
+        /// good sample keeps its budget across token renewals. The current sample decides, not
+        /// the failure streak, which only a success resets.
+        func isErrorFromOtherCredential(_ account: AuthAccount) -> Bool {
+            usage.error != nil && !usage.rateLimited && credentialModifiedAt != account.credentialModifiedAt
+        }
     }
 
     private let fileURL: URL?
@@ -61,25 +72,26 @@ actor OAuthUsageCache {
         let key = key(for: account)
         let generation = generations[key] ?? 0
         if let running = inFlight[key], running.generation == generation { return await running.task.value }
-        if let entry = entries[key], now() < entry.nextAttemptAt { return entry.usage }
+        if let entry = entries[key], now() < entry.nextAttemptAt, !entry.isErrorFromOtherCredential(account) { return entry.usage }
 
         let interval = Self.interval(for: account.type)
         // Persist the request reservation before starting: a restart cannot immediately retry it.
         let placeholder = OAuthAccountUsage(id: account.id, provider: account.type, email: account.displayName, error: "Usage refresh pending")
         var entry = entries[key] ?? Entry(usage: placeholder, nextAttemptAt: now(), rateLimitFailures: 0)
         entry.nextAttemptAt = now().addingTimeInterval(interval)
+        entry.credentialModifiedAt = account.credentialModifiedAt
         entries[key] = entry
         persist()
 
         let task = Task {
             let result = await fetch()
-            return finish(result, key: key, interval: interval, generation: generation)
+            return finish(result, key: key, interval: interval, generation: generation, credentialModifiedAt: account.credentialModifiedAt)
         }
         inFlight[key] = (generation: generation, task: task)
         return await task.value
     }
 
-    private func finish(_ result: OAuthAccountUsage, key: String, interval: TimeInterval, generation: Int) -> OAuthAccountUsage {
+    private func finish(_ result: OAuthAccountUsage, key: String, interval: TimeInterval, generation: Int, credentialModifiedAt: Date?) -> OAuthAccountUsage {
         var usage = result
         let previous = entries[key]
         if result.error != nil, let cached = previous?.usage, !cached.windows.isEmpty {
@@ -96,7 +108,8 @@ actor OAuthUsageCache {
         entries[key] = Entry(
             usage: usage,
             nextAttemptAt: rateLimitedNextAttempt(failures: failures, rateLimited: result.rateLimited, interval: interval, provider: usage.provider, retryAfter: result.retryAfter),
-            rateLimitFailures: failures
+            rateLimitFailures: failures,
+            credentialModifiedAt: credentialModifiedAt
         )
         if inFlight[key]?.generation == generation { inFlight[key] = nil }
         persist()

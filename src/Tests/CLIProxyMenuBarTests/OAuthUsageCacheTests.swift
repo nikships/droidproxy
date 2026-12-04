@@ -222,4 +222,102 @@ final class OAuthUsageCacheTests: XCTestCase {
             XCTAssertNil(OAuthUsageCache.retryDate(value, now: now))
         }
     }
+
+    private func account(_ id: String = "claude.json", credentialModifiedAt: Date?) -> AuthAccount {
+        var account = account(id)
+        account.credentialModifiedAt = credentialModifiedAt
+        return account
+    }
+
+    /// A re-login rewrites the credential file in place under the same id. The error the old
+    /// credential got must not outlive it: the next read refetches instead of serving it.
+    func testErrorFromAReplacedCredentialIsRefetchedAtOnce() async {
+        let clock = Clock()
+        let cache = OAuthUsageCache(now: { clock.date }, jitter: { 0 })
+        let probe = Probe()
+        let before = account(credentialModifiedAt: clock.date)
+        let failed = await cache.usage(for: before) { await probe.fetch(self.sample(before, at: clock.date, error: "Token refresh failed")) }
+        XCTAssertNotNil(failed.error)
+
+        clock.date.addTimeInterval(60)
+        let same = await cache.usage(for: before) { await probe.fetch(self.sample(before, at: clock.date, error: "Token refresh failed")) }
+        XCTAssertNotNil(same.error)
+        var calls = await probe.calls
+        XCTAssertEqual(calls, 1, "same credential inside the budget serves the cached error")
+
+        let after = account(credentialModifiedAt: clock.date)
+        let fresh = await cache.usage(for: after) { await probe.fetch(self.sample(after, at: clock.date)) }
+        calls = await probe.calls
+        XCTAssertEqual(calls, 2, "a re-login refetches at once")
+        XCTAssertNil(fresh.error)
+        XCTAssertEqual(fresh.windows.count, 1)
+    }
+
+    /// Token renewals rewrite the credential often. A good sample keeps its budget across them
+    /// and a rate limit keeps its backoff, so renewals never spend usage quota.
+    func testReplacedCredentialKeepsTheBudgetForGoodSamplesAndRateLimits() async {
+        let clock = Clock()
+        let cache = OAuthUsageCache(now: { clock.date }, jitter: { 0 })
+        let probe = Probe()
+        let good = account(credentialModifiedAt: clock.date)
+        let limited = account("other-seat.json", credentialModifiedAt: clock.date)
+        _ = await cache.usage(for: good) { await probe.fetch(self.sample(good, at: clock.date)) }
+        _ = await cache.usage(for: limited) { await probe.fetch(self.sample(limited, at: clock.date, error: "Claude usage API returned 429", rateLimited: true)) }
+
+        clock.date.addTimeInterval(60)
+        let renewedGood = account(credentialModifiedAt: clock.date)
+        let renewedLimited = account("other-seat.json", credentialModifiedAt: clock.date)
+        _ = await cache.usage(for: renewedGood) { await probe.fetch(self.sample(renewedGood, at: clock.date)) }
+        _ = await cache.usage(for: renewedLimited) { await probe.fetch(self.sample(renewedLimited, at: clock.date, error: "Claude usage API returned 429", rateLimited: true)) }
+        let calls = await probe.calls
+        XCTAssertEqual(calls, 2)
+    }
+
+    /// The reservation written before a fetch carries the credential it was made with, so a
+    /// restart mid-fetch cannot read it as an error from another credential and retry early.
+    func testReservationKeepsTheBudgetAcrossARestartMidFetch() async throws {
+        let clock = Clock()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("usage-cache-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let account = account(credentialModifiedAt: clock.date)
+        let interrupted = OAuthUsageCache(fileURL: file, now: { clock.date }, jitter: { 0 })
+        let gate = AsyncStream<Void>.makeStream()
+        let pending = Task { await interrupted.usage(for: account) { for await _ in gate.stream { break }; return self.sample(account, at: clock.date) } }
+        while !FileManager.default.fileExists(atPath: file.path) { await Task.yield() }
+
+        let probe = Probe()
+        let restarted = OAuthUsageCache(fileURL: file, now: { clock.date }, jitter: { 0 })
+        _ = await restarted.usage(for: account) { await probe.fetch(self.sample(account, at: clock.date)) }
+        let calls = await probe.calls
+        XCTAssertEqual(calls, 0, "the reservation is honored after a restart")
+        gate.continuation.yield()
+        _ = await pending.value
+    }
+
+    /// A rate-limit streak resets only on success. An auth error that follows a 429 must still
+    /// clear on re-login: the current sample, not the streak, decides.
+    func testAuthErrorAfterARateLimitIsRefetchedOnReLogin() async {
+        let clock = Clock()
+        let cache = OAuthUsageCache(now: { clock.date }, jitter: { 0 })
+        let probe = Probe()
+        let before = account(credentialModifiedAt: clock.date)
+        _ = await cache.usage(for: before) { await probe.fetch(self.sample(before, at: clock.date, error: "Claude usage API returned 429", rateLimited: true)) }
+        clock.date.addTimeInterval(301)
+        _ = await cache.usage(for: before) { await probe.fetch(self.sample(before, at: clock.date, error: "Token refresh failed")) }
+
+        clock.date.addTimeInterval(60)
+        let after = account(credentialModifiedAt: clock.date)
+        let fresh = await cache.usage(for: after) { await probe.fetch(self.sample(after, at: clock.date)) }
+        let calls = await probe.calls
+        XCTAssertEqual(calls, 3, "the auth error is refetched after re-login")
+        XCTAssertNil(fresh.error)
+    }
+
+    func testUsageSignatureChangesWhenTheCredentialIsRewritten() {
+        let written = Date(timeIntervalSince1970: 1_790_000_000)
+        XCTAssertNotEqual(account(credentialModifiedAt: written).usageSignatureID,
+                          account(credentialModifiedAt: written.addingTimeInterval(1)).usageSignatureID)
+        XCTAssertEqual(account(credentialModifiedAt: written).usageSignatureID,
+                       account(credentialModifiedAt: written).usageSignatureID)
+    }
 }

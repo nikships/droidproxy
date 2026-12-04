@@ -1806,39 +1806,39 @@ struct SettingsView: View {
     private var codexUsageAccountSignature: String {
         let codexSig = authManager.accounts(for: .codex)
             .filter { !$0.isDisabled && !$0.isExpired }
-            .map(\.id)
+            .map(\.usageSignatureID)
             .sorted()
             .joined(separator: "|")
         let claudeSig = authManager.accounts(for: .claude)
             .filter { !$0.isDisabled && !$0.isExpired }
-            .map(\.id)
+            .map(\.usageSignatureID)
             .sorted()
             .joined(separator: "|")
         let grokSig = serverManager.isProviderEnabled(.grok)
             ? authManager.accounts(for: .grok)
                 .filter { !$0.isDisabled && !$0.isExpired }
-                .map(\.id)
+                .map(\.usageSignatureID)
                 .sorted()
                 .joined(separator: "|")
             : ""
         let metaSig = serverManager.isProviderEnabled(.meta)
             ? authManager.accounts(for: .meta)
                 .filter { !$0.isDisabled }
-                .map(\.id)
+                .map(\.usageSignatureID)
                 .sorted()
                 .joined(separator: "|")
             : ""
         let antigravitySig = serverManager.isProviderEnabled(.antigravity)
             ? authManager.accounts(for: .antigravity)
                 .filter { !$0.isDisabled && !$0.isExpired }
-                .map(\.id)
+                .map(\.usageSignatureID)
                 .sorted()
                 .joined(separator: "|")
             : ""
         let mistralSig = serverManager.isProviderEnabled(.mistral)
             ? authManager.accounts(for: .mistral)
                 .filter { !$0.isDisabled }
-                .map(\.id)
+                .map(\.usageSignatureID)
                 .sorted()
                 .joined(separator: "|")
             : ""

@@ -68,6 +68,15 @@ struct AuthAccount: Identifiable, Equatable {
     let claudeSeatLabel: String?
     /// The file has a refresh token, so an expired access token is renewed on use.
     var canRefresh: Bool = false
+    /// When the credential file was last written. A re-login or token renewal rewrites the
+    /// file in place under the same id, so this is what tells the new credential from the old.
+    var credentialModifiedAt: Date? = nil
+
+    /// The account's part of the usage refresh signature: a rewritten credential counts as a change.
+    var usageSignatureID: String {
+        guard let credentialModifiedAt else { return id }
+        return "\(id)@\(credentialModifiedAt.timeIntervalSinceReferenceDate)"
+    }
 
     var isAccessExpired: Bool {
         guard let expired else { return false }
@@ -282,7 +291,8 @@ class AuthManager: ObservableObject {
             isDisabled: json["disabled"] as? Bool ?? false,
             organizationName: organizationName,
             claudeSeatLabel: claudeSeatLabel,
-            canRefresh: !((json["refresh_token"] as? String) ?? "").isEmpty
+            canRefresh: !((json["refresh_token"] as? String) ?? "").isEmpty,
+            credentialModifiedAt: try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         )
     }
 
