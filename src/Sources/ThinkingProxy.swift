@@ -1006,7 +1006,7 @@ class ThinkingProxy {
                 observation?.finish(.eof)
                 targetConnection.cancel()
                 // Always close client connection - no keep-alive/pipelining support
-                originalConnection.send(content: nil, isComplete: true, completion: .contentProcessed({ _ in
+                originalConnection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed({ _ in
                     originalConnection.cancel()
                 }))
             }
@@ -1020,7 +1020,7 @@ class ThinkingProxy {
      */
     private func finishStreaming(target: NWConnection, client: NWConnection) {
         target.cancel()
-        client.send(content: nil, isComplete: true, completion: .contentProcessed({ _ in
+        client.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed({ _ in
             client.cancel()
         }))
     }
