@@ -18,9 +18,10 @@ actor OAuthUsageCache {
 
         /// An error fetched with a credential the account no longer has (before a re-login) is
         /// refetched at once. A rate limit belongs to the account, so its backoff stands, and a
-        /// good sample keeps its budget across token renewals.
+        /// good sample keeps its budget across token renewals. The current sample decides, not
+        /// the failure streak, which only a success resets.
         func isErrorFromOtherCredential(_ account: AuthAccount) -> Bool {
-            usage.error != nil && rateLimitFailures == 0 && credentialModifiedAt != account.credentialModifiedAt
+            usage.error != nil && !usage.rateLimited && credentialModifiedAt != account.credentialModifiedAt
         }
     }
 

@@ -277,7 +277,7 @@ final class OAuthUsageCacheTests: XCTestCase {
     /// restart mid-fetch cannot read it as an error from another credential and retry early.
     func testReservationKeepsTheBudgetAcrossARestartMidFetch() async throws {
         let clock = Clock()
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("usage-cache-\\(UUID().uuidString).json")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("usage-cache-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
         let account = account(credentialModifiedAt: clock.date)
         let interrupted = OAuthUsageCache(fileURL: file, now: { clock.date }, jitter: { 0 })
@@ -292,6 +292,25 @@ final class OAuthUsageCacheTests: XCTestCase {
         XCTAssertEqual(calls, 0, "the reservation is honored after a restart")
         gate.continuation.yield()
         _ = await pending.value
+    }
+
+    /// A rate-limit streak resets only on success. An auth error that follows a 429 must still
+    /// clear on re-login: the current sample, not the streak, decides.
+    func testAuthErrorAfterARateLimitIsRefetchedOnReLogin() async {
+        let clock = Clock()
+        let cache = OAuthUsageCache(now: { clock.date }, jitter: { 0 })
+        let probe = Probe()
+        let before = account(credentialModifiedAt: clock.date)
+        _ = await cache.usage(for: before) { await probe.fetch(self.sample(before, at: clock.date, error: "Claude usage API returned 429", rateLimited: true)) }
+        clock.date.addTimeInterval(301)
+        _ = await cache.usage(for: before) { await probe.fetch(self.sample(before, at: clock.date, error: "Token refresh failed")) }
+
+        clock.date.addTimeInterval(60)
+        let after = account(credentialModifiedAt: clock.date)
+        let fresh = await cache.usage(for: after) { await probe.fetch(self.sample(after, at: clock.date)) }
+        let calls = await probe.calls
+        XCTAssertEqual(calls, 3, "the auth error is refetched after re-login")
+        XCTAssertNil(fresh.error)
     }
 
     func testUsageSignatureChangesWhenTheCredentialIsRewritten() {
