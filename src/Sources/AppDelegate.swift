@@ -11,7 +11,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
     var serverManager: ServerManager!
     var thinkingProxy: ThinkingProxy!
     var copilotGateway: CopilotGatewayManager!
-    var metaMuseAuth: MetaMuseAuthManager!
     var providerController: ProviderController!
     private let notificationCenter = UNUserNotificationCenter.current()
     private let updaterController: SPUStandardUpdaterController
@@ -19,12 +18,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
     private var notificationsConfigured = false
     private var authDirectoryMonitor: AuthDirectoryMonitor?
     private var themeObserver: NSObjectProtocol?
-    private var metaKeyRefreshTimer: Timer?
     private var windowPrimer: WindowPrimer?
-    /// Re-mint well inside the ~24h Model API key lifetime
-    /// (`MetaMuseAuthManager`'s own margin re-mints starting 6h before expiry).
-    private static let metaKeyRefreshInterval: TimeInterval = 60 * 60
-
     private static let menuBarIconSize = NSSize(width: 18, height: 18)
 
     // Menu item tags used by `updateMenuBarStatus` to look up entries again.
@@ -54,11 +48,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         serverManager = ServerManager()
         thinkingProxy = ThinkingProxy()
         copilotGateway = CopilotGatewayManager()
-        metaMuseAuth = MetaMuseAuthManager()
         providerController = ProviderController(
             serverManager: serverManager,
-            copilotGateway: copilotGateway,
-            metaMuseAuth: metaMuseAuth
+            copilotGateway: copilotGateway
         )
         providerController.openSettingsWindow = { [weak self] in self?.openSettings() }
         startControlAPI()
@@ -75,7 +67,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         if copilotGateway.hasCredentials, serverManager.isProviderEnabled(.copilot) {
             copilotGateway.start()
         }
-        startMetaKeyRefresh()
         windowPrimer = WindowPrimer()
         windowPrimer?.start()
 
@@ -105,8 +96,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
             ("icon-claude.png", serviceIconSize),
             ("icon-codex.png", serviceIconSize),
             ("icon-copilot.png", serviceIconSize),
-            ("icon-gemini.png", serviceIconSize),
-            ("icon-meta.svg", serviceIconSize)
+            ("icon-gemini.png", serviceIconSize)
         ]
 
         for (name, size) in iconsToPreload where IconCatalog.shared.image(named: name, resizedTo: size, template: true) == nil {
@@ -377,19 +367,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         serverManager.stop()
     }
 
-    /// Re-mints the Meta Muse Model API key before it's needed (if a login has
-    /// ever completed) and keeps doing so on a timer for the life of the app,
-    /// so a long-running DroidProxy never serves requests with a stale key.
-    private func startMetaKeyRefresh() {
-        if metaMuseAuth.hasCredentials {
-            metaMuseAuth.refreshAPIKeyIfNeeded()
-        }
-        metaKeyRefreshTimer?.invalidate()
-        metaKeyRefreshTimer = Timer.scheduledTimer(withTimeInterval: Self.metaKeyRefreshInterval, repeats: true) { [weak self] _ in
-            self?.metaMuseAuth.refreshAPIKeyIfNeeded()
-        }
-    }
-
     @objc func copyServerURL() {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
@@ -463,8 +440,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         removeThemeObserver()
         authDirectoryMonitor?.stop()
         authDirectoryMonitor = nil
-        metaKeyRefreshTimer?.invalidate()
-        metaKeyRefreshTimer = nil
         windowPrimer?.stop()
         stopServersIfRunning()
         copilotGateway.stop()

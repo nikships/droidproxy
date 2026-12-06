@@ -1,3 +1,4 @@
+import { providers } from '../content'
 import Eyebrow from './Eyebrow'
 import { noOrphan } from '../typography'
 
@@ -6,7 +7,7 @@ const cases = [
     index: '01',
     tag: 'Stop paying twice',
     title: 'Factory tokens are API-priced. Your Claude and ChatGPT plans are not.',
-    body: 'Factory bills per token because they pay full API rates upstream. Consumer subscriptions from Anthropic, OpenAI, Google, xAI, Meta, and the rest are subsidized. DroidProxy lets Droid ride those plans instead of a second bill.',
+    body: 'Factory bills per token because they pay full API rates upstream. Consumer subscriptions from Anthropic, OpenAI, Google, GitHub, and xAI are subsidized. DroidProxy lets Droid ride those plans instead of a second bill.',
     footLabel: 'You pay',
     footValue: 'the lab you already use',
     footRight: 'BYO plan',
@@ -24,9 +25,9 @@ const cases = [
     index: '03',
     tag: 'Mix labs',
     title: 'Fable 5.2, GPT 6.2 Astra, Grok 4.7 — one picker.',
-    body: 'Connect Claude, ChatGPT, Antigravity, Copilot, Grok, Kimi, Muse, or Junie. Each account stays on your Mac. Disable any provider without touching the others.',
+    body: 'Connect Claude, ChatGPT, Antigravity, Copilot, and Grok. Each account stays on your Mac. Disable any provider without touching the others.',
     footLabel: 'Providers',
-    footValue: '8 labs',
+    footValue: `${providers.length} labs`,
     footRight: 'OAuth',
   },
 ]

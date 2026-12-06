@@ -51,12 +51,12 @@ final class WindowPrimerTests: XCTestCase {
         XCTAssertTrue(WindowPrimer.applies(accounts: [account([weeklyOnly, fiveHour])]))
     }
 
-    func testPrimerRequestsExistOnlyForProxyRoutedProviders() throws {
-        let claude = try XCTUnwrap(WindowPrimer.proxyRequest(for: .claude))
+    func testPrimerRequestsUseTheProxyForClaudeAndCodex() {
+        XCTAssertEqual(WindowPrimerProvider.allCases, [.claude, .codex])
+        let claude = WindowPrimer.proxyRequest(for: .claude)
         XCTAssertEqual(claude.path, "/v1/messages")
         XCTAssertTrue(claude.body.contains("claude-haiku-4-5-20251001"))
-        let codex = try XCTUnwrap(WindowPrimer.proxyRequest(for: .codex))
+        let codex = WindowPrimer.proxyRequest(for: .codex)
         XCTAssertEqual(codex.path, "/v1/chat/completions")
-        XCTAssertNil(WindowPrimer.proxyRequest(for: .meta))
     }
 }

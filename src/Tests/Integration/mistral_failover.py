@@ -1,9 +1,8 @@
 """Run with python3 src/Tests/Integration/mistral_failover.py (no real credentials).
 
-Loads the bundled CLIProxyAPI with one shared `openai-compatibility:` block holding
-both a Meta and a Mistral entry (the shape OpenAICompatibilityConfig writes), against
-local mock upstreams. The first Mistral key always fails; a successful response must
-come from the second key, and each model must reach its own upstream.
+Loads the bundled CLIProxyAPI with the Mistral `openai-compatibility:` entry
+against a local mock upstream. The first key always fails; a successful response
+must come from the second key.
 """
 import http.server
 import json
@@ -58,9 +57,8 @@ def chat(port, model):
 
 
 def check(strategy, failure_status):
-    mistral_seen, meta_seen = [], []
+    mistral_seen = []
     mistral = make_upstream(mistral_seen, "mistral-large-4", True, failure_status)
-    meta = make_upstream(meta_seen, "muse-wonder-1.0", False, 500)
     try:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -77,15 +75,8 @@ def check(strategy, failure_status):
                                     "transient-error-cooldown-seconds: -1")
                 base = base.replace("max-retry-interval: 0", "max-retry-interval: 30")
             config.write_text(base + f"""
-# Meta Muse subscription (auto-added by DroidProxy)
 # Mistral (auto-added by DroidProxy)
 openai-compatibility:
-  - name: "meta"
-    base-url: "http://127.0.0.1:{meta.server_port}/v1"
-    api-key-entries:
-      - api-key: "fake-meta"
-    models:
-      - name: "muse-wonder-1.0"
   - name: "mistral"
     base-url: "http://127.0.0.1:{mistral.server_port}/v1"
     api-key-entries:
@@ -112,11 +103,7 @@ openai-compatibility:
                     body = chat(port, "mistral-large-4")
                     assert body["choices"][0]["message"]["content"] == "ok", body
                     assert len(set(mistral_seen)) == 2, "Request did not fail over to the second Mistral key"
-                    assert not meta_seen, "A Mistral model reached the Meta upstream"
-                    body = chat(port, "muse-wonder-1.0")
-                    assert body["choices"][0]["message"]["content"] == "ok", body
-                    assert meta_seen == ["Bearer fake-meta"], meta_seen
-                    print(f"PASS: {strategy}, HTTP {failure_status} -> second Mistral key -> 200; Meta unaffected")
+                    print(f"PASS: {strategy}, HTTP {failure_status} -> second Mistral key -> 200")
                 finally:
                     process.terminate()
                     try:
@@ -125,9 +112,8 @@ openai-compatibility:
                         process.kill()
                         process.wait()
     finally:
-        for server in (mistral, meta):
-            server.shutdown()
-            server.server_close()
+        mistral.shutdown()
+        mistral.server_close()
 
 
 if __name__ == "__main__":

@@ -361,7 +361,6 @@ private struct MistralAddAccountDialogs: ViewModifier {
 struct SettingsView: View {
     @ObservedObject var serverManager: ServerManager
     @ObservedObject var copilotGateway: CopilotGatewayManager
-    @ObservedObject var metaMuseAuth: MetaMuseAuthManager
     @ObservedObject var providers: ProviderController
     @ObservedObject private var authManager: AuthManager
     @StateObject private var oauthUsageTracker = OAuthUsageTracker()
@@ -370,7 +369,6 @@ struct SettingsView: View {
     @AppStorage(AppPreferences.gpt61SolFastModeKey) private var gpt61SolFastMode = AppPreferences.defaultGpt61SolFastMode
     @AppStorage(AppPreferences.gpt61TerraFastModeKey) private var gpt61TerraFastMode = AppPreferences.defaultGpt61TerraFastMode
     @AppStorage(AppPreferences.gpt6LunaFastModeKey) private var gpt6LunaFastMode = AppPreferences.defaultGpt6LunaFastMode
-    @AppStorage(AppPreferences.metaContributorModeKey) private var metaContributorMode = AppPreferences.defaultMetaContributorMode
     @AppStorage(AppPreferences.allowRemoteKey) private var allowRemote = AppPreferences.defaultAllowRemote
     @AppStorage(AppPreferences.secretKeyKey) private var secretKey = AppPreferences.defaultSecretKey
     @AppStorage(AppPreferences.bindAddressKey) private var bindAddress = AppPreferences.defaultBindAddress
@@ -383,8 +381,6 @@ struct SettingsView: View {
     @State private var authResultMessage = ""
     @State private var redeemingAccountID: String?
     @State private var redeemResultMessage: String?
-    @State private var showingJunieApiKeyAlert = false
-    @State private var junieApiKey = ""
     @State private var showingMistralAddChoice = false
     @State private var showingMistralKeyAlert = false
     @State private var mistralApiKey = ""
@@ -403,12 +399,8 @@ struct SettingsView: View {
     private let claudeEffortSelectionColor = Color(red: 0xD9/255, green: 0x77/255, blue: 0x57/255)
     private let codexEffortSelectionColor = Color(red: 0x74/255, green: 0xAA/255, blue: 0x9C/255)
     private let antigravityEffortSelectionColor = Color(red: 0x42/255, green: 0x85/255, blue: 0xF4/255)
-    private let kimiEffortSelectionColor = Color(red: 0x00/255, green: 0xBF/255, blue: 0x91/255)
-    private let junieEffortSelectionColor = Color(red: 0x48/255, green: 0xE0/255, blue: 0x54/255)
     private let grokEffortSelectionColor = Color(red: 0x1D/255, green: 0x9B/255, blue: 0xF0/255)
     private let copilotSelectionColor = Color(red: 0x77/255, green: 0xB9/255, blue: 0xFF/255)
-    // Meta's brand blue ("Meta Blue", #0866FF).
-    private let metaSelectionColor = Color(red: 0x08/255, green: 0x66/255, blue: 0xFF/255)
     // Mistral's brand orange (#FA520F).
     private let mistralSelectionColor = Color(red: 0xFA/255, green: 0x52/255, blue: 0x0F/255)
     private let oledFooterText = Color(red: 0xA8/255, green: 0xA8/255, blue: 0xA8/255)
@@ -416,7 +408,6 @@ struct SettingsView: View {
     init(providers: ProviderController) {
         self.serverManager = providers.serverManager
         self.copilotGateway = providers.copilotGateway
-        self.metaMuseAuth = providers.metaMuseAuth
         self.providers = providers
         self.authManager = providers.authManager
         let selected = CopilotModelPreferences.selectedModelIDs
@@ -477,14 +468,6 @@ struct SettingsView: View {
 
     private var copilotVerificationURL: URL? {
         providers.connects[.copilot]?.verificationURI.flatMap(URL.init(string:))
-    }
-
-    private var metaDeviceCode: String? {
-        providers.connects[.meta]?.userCode
-    }
-
-    private var metaVerificationURL: URL? {
-        providers.connects[.meta]?.verificationURI.flatMap(URL.init(string:))
     }
 
     private func showCopiedToast(_ message: String) {
@@ -607,7 +590,6 @@ struct SettingsView: View {
                 if serverManager.isProviderEnabled(.codex) || authManager.hasAccounts(for: .codex) ||
                    serverManager.isProviderEnabled(.claude) || authManager.hasAccounts(for: .claude) ||
                    serverManager.isProviderEnabled(.grok) || authManager.hasAccounts(for: .grok) ||
-                   serverManager.isProviderEnabled(.meta) || authManager.hasAccounts(for: .meta) ||
                    serverManager.isProviderEnabled(.antigravity) || authManager.hasAccounts(for: .antigravity) ||
                    authManager.hasAccounts(for: .mistral) {
                     Section {
@@ -708,17 +690,6 @@ struct SettingsView: View {
 
                     copilotServiceRow()
 
-                    metaServiceRow()
-
-                    if serverManager.isProviderEnabled(.meta) {
-                        metaContributorModeRow()
-                            .padding(.leading, 28)
-
-                        if primerApplies(for: .meta) {
-                            WindowPrimerRow(provider: .meta)
-                        }
-                    }
-
                     mistralServiceRow()
 
                     providerServiceRow(
@@ -726,19 +697,6 @@ struct SettingsView: View {
                         iconName: "icon-gemini.png",
                         toggleTint: antigravityEffortSelectionColor,
                         helpText: "Uses your Antigravity subscription for the Antigravity-backed Gemini and Claude models."
-                    )
-
-                    providerServiceRow(
-                        .kimi,
-                        iconName: "icon-kimi.svg",
-                        toggleTint: kimiEffortSelectionColor
-                    )
-
-                    providerServiceRow(
-                        .junie,
-                        iconName: "icon-junie.svg",
-                        toggleTint: junieEffortSelectionColor,
-                        helpText: "Enter your JetBrains Junie API key to use your JetBrains AI subscription for Junie Opus 5.5 and Sol 6.1."
                     )
 
                     providerServiceRow(
@@ -875,13 +833,6 @@ struct SettingsView: View {
         .onChange(of: codexUsageAccountSignature) { _ in
             refreshOAuthUsage()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .metaAccountsChanged)) { _ in
-            authManager.checkAuthStatus()
-            providers.refreshFactoryStatus()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .metaUsageChanged)) { _ in
-            updateMetaUsage()
-        }
         .onDisappear {
             stopMonitoringAuthDirectory()
         }
@@ -910,17 +861,6 @@ struct SettingsView: View {
             },
             onSave: saveMistralKey
         ))
-        .alert("Add Junie API Key", isPresented: $showingJunieApiKeyAlert) {
-            SecureField("Enter Junie Key", text: $junieApiKey)
-            Button("Save") {
-                if let message = providers.saveJunieAPIKey(junieApiKey) {
-                    showAuthResult(message)
-                }
-            }
-            Button("Cancel", role: .cancel) { }
-        } message: {
-            Text("Please enter your JetBrains Junie API key. It will be saved under ~/.cli-proxy-api/junie.json.")
-        }
     }
 
     // MARK: - Factory Apply + Advanced
@@ -1006,7 +946,7 @@ struct SettingsView: View {
 
     @ViewBuilder
     private func factoryModelPicker() -> some View {
-        let providerTypes: [ServiceType] = [.claude, .codex, .meta, .mistral, .antigravity, .kimi, .junie, .grok]
+        let providerTypes: [ServiceType] = [.claude, .codex, .mistral, .antigravity, .grok]
             .filter { type in
                 serverManager.isProviderEnabled(type)
                     && !providers.factoryModelDefinitions(for: type).isEmpty
@@ -1541,67 +1481,6 @@ struct SettingsView: View {
         providers.setProviderEnabled(.copilot, enabled: enabled)
     }
 
-    // MARK: - Meta Muse
-
-    @ViewBuilder
-    private func metaServiceRow() -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            providerServiceRow(
-                .meta, iconName: "icon-meta.svg", toggleTint: metaSelectionColor,
-                helpText: "Add Meta Muse accounts for automatic account failover."
-            )
-            if serverManager.isProviderEnabled(.meta) {
-                if metaMuseAuth.state == .authenticating {
-                    metaDeviceCodeRow()
-                    Button("Cancel sign-in") { cancelMetaAuthentication() }
-                        .droidGlassPlain()
-                        .controlSize(.small)
-                        .padding(.leading, 28)
-                }
-                if let error = metaMuseAuth.lastError {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundColor(.orange)
-                        .padding(.leading, 28)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func metaDeviceCodeRow() -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let metaDeviceCode {
-                Text("Complete Meta sign-in with this device code:")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                HStack(spacing: 8) {
-                    Text(metaDeviceCode)
-                        .font(.system(.body, design: .monospaced))
-                        .fontWeight(.semibold)
-                    Button("Copy") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(metaDeviceCode, forType: .string)
-                    }
-                    .droidGlassPlain()
-                    .controlSize(.small)
-                    if let metaVerificationURL {
-                        Link("Open Meta", destination: metaVerificationURL)
-                            .droidGlassPlain()
-                            .controlSize(.small)
-                            .pointingHandCursor()
-                    }
-                }
-            } else {
-                Text("Waiting for Meta to provide a device code…")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-        }
-        .padding(.leading, 28)
-    }
-
     // MARK: - Mistral
 
     @ViewBuilder
@@ -1674,38 +1553,6 @@ struct SettingsView: View {
         }
     }
 
-    private func startMetaAuthentication() {
-        providers.connect(.meta, replacing: true) { message in
-            self.showAuthResult(message)
-        }
-    }
-
-    private func cancelMetaAuthentication() {
-        providers.cancelConnect(.meta)
-    }
-
-    /// Uses the same row layout as `codexFastModeToggleRow` with one toggle across
-    /// all Muse Wonder models. Contributor Mode selects each Wonder model's contributor
-    /// variant instead of its base model. `DroidProxyModelCatalog` emits only one
-    /// variant per model.
-    @ViewBuilder
-    private func metaContributorModeRow() -> some View {
-        HStack {
-            Text("Muse Wonder")
-                .font(.caption)
-                .foregroundColor(.secondary)
-            Spacer()
-            Toggle("Contributor mode", isOn: $metaContributorMode)
-                .toggleStyle(.checkbox)
-                .font(.caption)
-                .help("Applies the contributor variant of each Muse Wonder model instead of the base model when you apply Factory custom models. Only one variant per model is active at a time.")
-        }
-        .padding(.vertical, 2)
-        .onChange(of: metaContributorMode) { _ in
-            providers.refreshFactoryStatus()
-        }
-    }
-
     /// Constructs a `ServiceRow` wired up to the standard auth/server callbacks.
     /// Keeps the body's `Section("Services")` declaration compact and free of
     /// repeated boilerplate per provider.
@@ -1755,9 +1602,6 @@ struct SettingsView: View {
     
     private func toggleAccountDisabled(_ account: AuthAccount) {
         if authManager.toggleAccountDisabled(account) {
-            if account.type == .meta, account.isDisabled {
-                metaMuseAuth.refreshAPIKeyIfNeeded()
-            }
             authResultMessage = account.isDisabled
                 ? "✓ Enabled \(account.displayName)"
                 : "✓ Disabled \(account.displayName)"
@@ -1791,15 +1635,8 @@ struct SettingsView: View {
             codexAccounts: authManager.accounts(for: .codex),
             claudeAccounts: authManager.accounts(for: .claude),
             grokAccounts: serverManager.isProviderEnabled(.grok) ? authManager.accounts(for: .grok) : [],
-            metaAccounts: serverManager.isProviderEnabled(.meta) ? authManager.accounts(for: .meta) : [],
             antigravityAccounts: serverManager.isProviderEnabled(.antigravity) ? authManager.accounts(for: .antigravity) : [],
             mistralAccounts: serverManager.isProviderEnabled(.mistral) ? authManager.accounts(for: .mistral) : []
-        )
-    }
-
-    private func updateMetaUsage() {
-        oauthUsageTracker.updateMetaAccounts(
-            serverManager.isProviderEnabled(.meta) ? authManager.accounts(for: .meta) : []
         )
     }
 
@@ -1821,13 +1658,6 @@ struct SettingsView: View {
                 .sorted()
                 .joined(separator: "|")
             : ""
-        let metaSig = serverManager.isProviderEnabled(.meta)
-            ? authManager.accounts(for: .meta)
-                .filter { !$0.isDisabled }
-                .map(\.usageSignatureID)
-                .sorted()
-                .joined(separator: "|")
-            : ""
         let antigravitySig = serverManager.isProviderEnabled(.antigravity)
             ? authManager.accounts(for: .antigravity)
                 .filter { !$0.isDisabled && !$0.isExpired }
@@ -1842,7 +1672,7 @@ struct SettingsView: View {
                 .sorted()
                 .joined(separator: "|")
             : ""
-        return "\(codexSig)||\(claudeSig)||\(grokSig)||\(metaSig)||\(antigravitySig)||\(mistralSig)"
+        return "\(codexSig)||\(claudeSig)||\(grokSig)||\(antigravitySig)||\(mistralSig)"
     }
     
     private func openAuthFolder() {
@@ -1881,11 +1711,6 @@ struct SettingsView: View {
             showingMistralAddChoice = true
             return
         }
-        if serviceType == .junie {
-            junieApiKey = ""
-            showingJunieApiKeyAlert = true
-            return
-        }
         providers.connect(serviceType, replacing: true) { message in
             self.showAuthResult(message)
         }
@@ -1893,11 +1718,7 @@ struct SettingsView: View {
 
     private func disconnectAccount(_ account: AuthAccount) {
         providers.removeAccount(account) { removed in
-            if account.type == .meta {
-                self.showAuthResult(removed ? "Removed \(account.displayName) from Meta Muse" : "Failed to remove account")
-            } else {
-                self.showAuthResult(removed ? "✓ Removed \(account.displayName) from \(account.type.displayName)" : "Failed to remove account")
-            }
+            self.showAuthResult(removed ? "✓ Removed \(account.displayName) from \(account.type.displayName)" : "Failed to remove account")
         }
     }
 

@@ -96,17 +96,16 @@ final class OAuthUsageTracker: ObservableObject {
         refreshTask?.cancel()
     }
 
-    func refresh(codexAccounts: [AuthAccount], claudeAccounts: [AuthAccount], grokAccounts: [AuthAccount] = [], metaAccounts: [AuthAccount] = [], antigravityAccounts: [AuthAccount] = [], mistralAccounts: [AuthAccount] = []) {
+    func refresh(codexAccounts: [AuthAccount], claudeAccounts: [AuthAccount], grokAccounts: [AuthAccount] = [], antigravityAccounts: [AuthAccount] = [], mistralAccounts: [AuthAccount] = []) {
         refreshTask?.cancel()
 
         let enabledCodex = codexAccounts.filter { !$0.isDisabled && !$0.isExpired }
         let enabledClaude = claudeAccounts.filter { !$0.isDisabled && !$0.isExpired }
         let enabledGrok = Self.activeGrokAccounts(grokAccounts)
-        let enabledMeta = metaAccounts.filter { !$0.isDisabled }
         let enabledAntigravity = antigravityAccounts.filter { !$0.isDisabled && !$0.isExpired }
         let enabledMistral = mistralAccounts.filter { !$0.isDisabled }
 
-        guard !enabledCodex.isEmpty || !enabledClaude.isEmpty || !enabledGrok.isEmpty || !enabledMeta.isEmpty || !enabledAntigravity.isEmpty || !enabledMistral.isEmpty else {
+        guard !enabledCodex.isEmpty || !enabledClaude.isEmpty || !enabledGrok.isEmpty || !enabledAntigravity.isEmpty || !enabledMistral.isEmpty else {
             accounts = []
             isRefreshing = false
             return
@@ -116,16 +115,14 @@ final class OAuthUsageTracker: ObservableObject {
         accounts = enabledCodex.map { Self.loadingPlaceholder(for: $0, provider: .codex) }
             + enabledClaude.map { Self.loadingPlaceholder(for: $0, provider: .claude) }
             + enabledGrok.map { Self.loadingPlaceholder(for: $0, provider: .grok) }
-            + enabledMeta.map { Self.loadingPlaceholder(for: $0, provider: .meta) }
             + enabledAntigravity.map { Self.loadingPlaceholder(for: $0, provider: .antigravity) }
             + enabledMistral.map { Self.loadingPlaceholder(for: $0, provider: .mistral) }
 
-        refreshTask = Task { [enabledCodex, enabledClaude, enabledGrok, enabledMeta, enabledAntigravity, enabledMistral] in
+        refreshTask = Task { [enabledCodex, enabledClaude, enabledGrok, enabledAntigravity, enabledMistral] in
             let results = await Self.fetchUsage(
                 codex: enabledCodex,
                 claude: enabledClaude,
                 grok: enabledGrok,
-                meta: enabledMeta,
                 antigravity: enabledAntigravity,
                 mistral: enabledMistral
             )
@@ -142,7 +139,6 @@ final class OAuthUsageTracker: ObservableObject {
         codex: [AuthAccount],
         claude: [AuthAccount],
         grok: [AuthAccount],
-        meta: [AuthAccount],
         antigravity: [AuthAccount] = [],
         mistral: [AuthAccount] = []
     ) async -> [OAuthAccountUsage] {
@@ -162,9 +158,6 @@ final class OAuthUsageTracker: ObservableObject {
                     await OAuthUsageCache.shared.usage(for: account) { await fetchGrokUsage(for: account) }
                 }
             }
-            for account in meta {
-                group.addTask { await fetchMetaUsage(for: account) }
-            }
             for account in antigravity {
                 group.addTask {
                     await OAuthUsageCache.shared.usage(for: account) { await fetchAntigravityUsage(for: account) }
@@ -182,16 +175,6 @@ final class OAuthUsageTracker: ObservableObject {
             }
             return sortedAccounts(values)
         }
-    }
-
-
-    /// Replaces only the Meta cards from the local last-observed store. Used
-    /// for live updates when ThinkingProxy sniffs a new snapshot, so a Meta
-    /// response does not refetch Codex/Claude/Grok usage over the network.
-    func updateMetaAccounts(_ metaAccounts: [AuthAccount]) {
-        let fresh = metaAccounts.filter { !$0.isDisabled }.map { Self.storedMetaUsage(for: $0) }
-        guard accounts.contains(where: { $0.provider == .meta }) || !fresh.isEmpty else { return }
-        accounts = Self.sortedAccounts(accounts.filter { $0.provider != .meta } + fresh)
     }
 
     nonisolated private static func sortedAccounts(_ values: [OAuthAccountUsage]) -> [OAuthAccountUsage] {
@@ -537,58 +520,6 @@ final class OAuthUsageTracker: ObservableObject {
                 overageBilled: overageBilled ? true : nil
             )
         }
-    }
-
-    /// Meta has no usage endpoint: the 5-hour window and weekly percents arrive
-    /// as `response.subscription_usage` SSE events, which ThinkingProxy sniffs
-    /// into `MetaMuseUsageStore` and `MetaMuseUsageProbe` requests when the
-    /// stored snapshot is stale. A failed probe or expired key falls back to the
-    /// stored snapshot, so a stale card still shows its "as of" time.
-    nonisolated private static func fetchMetaUsage(for account: AuthAccount) async -> OAuthAccountUsage {
-        await MetaMuseUsageProbe.refresh(accountID: account.id)
-        return storedMetaUsage(for: account)
-    }
-
-    /// The account's last observed Meta usage, without probing for a fresh one.
-    nonisolated static func storedMetaUsage(for account: AuthAccount) -> OAuthAccountUsage {
-        guard let snapshot = MetaMuseUsageStore.shared.snapshot(for: account.id) else {
-            return failedAccount(account, "No usage observed yet — send a Meta request through DroidProxy")
-        }
-        let windows = parseMetaWindows(snapshot)
-        guard !windows.isEmpty else {
-            return failedAccount(account, "Stored Meta usage was incomplete")
-        }
-        var usage = successAccount(account, windows: windows)
-        usage.updatedAt = snapshot.observedAt
-        return usage
-    }
-
-    nonisolated static func parseMetaWindows(_ snapshot: MetaMuseUsageSnapshot) -> [OAuthUsageWindow] {
-        let observed = RelativeDateTimeFormatter().localizedString(for: snapshot.observedAt, relativeTo: Date())
-        return [
-            OAuthUsageWindow(
-                title: metaWindowTitle(minutes: snapshot.windowDurationMins),
-                usedPercent: max(0.0, min(100.0, snapshot.windowUsedPercent)),
-                resetText: "\(resetText(for: snapshot.windowResetsAt)) · as of \(observed)",
-                resetDate: snapshot.windowResetsAt,
-                lengthSeconds: snapshot.windowDurationMins > 0 ? Int(snapshot.windowDurationMins * 60) : nil
-            ),
-            OAuthUsageWindow(
-                title: "Weekly",
-                usedPercent: max(0.0, min(100.0, snapshot.weeklyUsedPercent)),
-                resetText: "\(resetText(for: snapshot.weeklyResetsAt)) · as of \(observed)",
-                resetDate: snapshot.weeklyResetsAt,
-                lengthSeconds: 7 * 86_400
-            )
-        ]
-    }
-
-    nonisolated static func metaWindowTitle(minutes: Double) -> String {
-        guard minutes > 0 else { return "Window" }
-        if minutes.truncatingRemainder(dividingBy: 60) == 0 {
-            return "\(Int(minutes / 60))-hour"
-        }
-        return "\(Int(minutes.rounded()))-min"
     }
 
     nonisolated static func parseAntigravityQuotaSummaryWindows(_ data: Data) -> [OAuthUsageWindow] {

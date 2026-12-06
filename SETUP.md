@@ -4,7 +4,7 @@
 
 1. Open DroidProxy from your Applications folder
 2. Click the menu bar icon and select "Open Settings"
-3. Click "Connect" next to Claude Code, Codex, Gemini, Kimi, or **GitHub Copilot** (browser/device-code OAuth), Junie (API key), or **Grok** (device-code browser login)
+3. Add an account for Claude Code, Codex, Antigravity, GitHub Copilot, Grok, or Mistral in Settings.
 
 ### GitHub Copilot
 
@@ -24,7 +24,9 @@ For **Grok 4.7** and **Grok 4.7 Fast** (SuperGrok / X Premium+ OAuth):
 
 Grok 4.7 and Grok 4.7 Fast (`grok-4.7-build-fast`, the same model on faster infrastructure) are both forwarded to `cli-chat-proxy.grok.com` with `x-grok-model-override`, so usage counts as Grok Build rather than X API. The public xAI API does not serve the fast id.
 
-Apply also removes retired ids, including the old Cursor models (`cursor-composer-2.5`, `cursor-grok-4.6`, `cursor-grok-4.5`, `cursor-small`, `cursor-grok-4.6-fast`) and `grok-4.5` / `grok-4.6`, from `~/.factory/settings.json`.
+After upgrading, **Re-apply** Factory models to remove Kimi, Junie, and Meta Muse entries from `~/.factory/settings.json`. DroidProxy leaves saved credentials in place but no longer uses them.
+
+Apply also removes other retired ids, including the old Cursor models (`cursor-composer-2.5`, `cursor-grok-4.6`, `cursor-grok-4.5`, `cursor-small`, `cursor-grok-4.6-fast`) and `grok-4.5` / `grok-4.6`, from `~/.factory/settings.json`.
 
 > Note: some SuperGrok tiers return HTTP 403 on the OAuth API surface even after a successful login. Fallback is an `XAI_API_KEY` via Factory BYOK.
 
@@ -171,26 +173,11 @@ Open `~/.factory/settings.json` and add the following to the `customModels` arra
       "maxOutputTokens": 65536,
       "noImageSupport": false,
       "provider": "google"
-    },
-    {
-      "model": "kimi-k3",
-      "id": "custom:droidproxy:kimi-k3",
-      "index": 8,
-      "baseUrl": "http://localhost:8317/v1",
-      "apiKey": "dummy-not-used",
-      "displayName": "DroidProxy: Kimi K3",
-      "maxOutputTokens": 65536,
-      "noImageSupport": false,
-      "provider": "openai",
-      "enableThinking": true,
-      "supportedReasoningEfforts": ["max"],
-      "defaultReasoningEffort": "max",
-      "reasoningEffort": "max"
     }
 ]
 ```
 
-Use the standard Claude, Codex, Gemini, and Kimi model aliases in the `model` field. Claude and Gemini entries use `http://localhost:8317` (with `provider: "anthropic"` and `provider: "google"` respectively); GPT/Codex and Kimi entries use `provider: "openai"` with `http://localhost:8317/v1`. Reasoning effort is chosen per session from Droid CLI's model selector. DroidProxy preserves that selection, and CLIProxyAPI translates it to the provider-native request format.
+Use the standard Claude, Codex, and Gemini model aliases in the `model` field. Claude and Gemini entries use `http://localhost:8317` (with `provider: "anthropic"` and `provider: "google"` respectively); GPT/Codex entries use `provider: "openai"` with `http://localhost:8317/v1`. Reasoning effort is chosen per session from Droid CLI's model selector. DroidProxy preserves that selection, and CLIProxyAPI translates it to the provider-native request format.
 
 GPT 6.2 Astra (`gpt-6.2-astra`) replaces GPT 6 Astra, and GPT 6.2 Sol
 (`gpt-6.2-sol`) replaces GPT 6.1 Sol. Re-apply Factory Models to replace the
@@ -209,8 +196,6 @@ Reasoning effort is selected per session in Droid CLI's model picker. DroidProxy
 - Sonnet 4.6: `low`, `medium`, `high`, or `max`
 - GPT 6.2 Astra, GPT 6.2 Sol, GPT 6.1 Terra, GPT 6 Luna: `low`, `medium`, `high`, `xhigh`, or `max`
 - Gemini 3 Flash: `minimal`, `low`, `medium`, or `high`
-- Kimi K3: `max` (the only currently supported effort)
-- Kimi K2.6: `high`
 
 ## 4. Enable Thinking Output
 
@@ -226,6 +211,6 @@ DroidProxy can write one JSON line per inference request it forwards to CLIProxy
 defaults write com.droidproxy.app requestJournal -bool true
 ```
 
-Each line records the original model and endpoint, response status, timing, the client's session key, token usage when the response reports it, and the credential seat that served the request (with its email and organization or account ID when they can be resolved safely). Grok, Meta Responses, Junie, Copilot gateway, and token-count requests are not journaled.
+Each line records the original model and endpoint, response status, timing, the client's session key, token usage when the response reports it, and the credential seat that served the request (with its email and organization or account ID when they can be resolved safely). Grok, Copilot gateway, and token-count requests are not journaled.
 
 The journal holds no prompts, response content, or credentials, but it does hold account and session identifiers, so treat it as private. Records are durable once written. Reading the response for the journal happens as the bytes pass through, with no file access or waiting; it costs CPU time in proportion to the response size, a few milliseconds for a 2 MiB response. Everything else (parsing the request, finding the seat, writing the file) happens off the relay, which never waits on it, so a record is dropped (and counted in the log) when the queue is full or busy at that instant, when the request bodies still waiting to be parsed already add up to 64 MiB, when another process holds the journal file's lock for more than a second, or when DroidProxy quits with records still queued after two seconds; a crash before the write can also lose them.

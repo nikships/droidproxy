@@ -2,21 +2,17 @@ import AppKit
 import Combine
 import Foundation
 
-/// How a provider's sign-in works: a browser OAuth on this Mac, a device code,
-/// or only in DroidProxy's own window (Junie's API key).
+/// How a provider's sign-in works: a browser on this Mac or a device code.
 enum ConnectKind: String {
     case browser
     case device
-    case app
 }
 
 extension ServiceType {
     var connectKind: ConnectKind {
         switch self {
-        case .claude, .codex, .antigravity, .kimi: return .browser
-        case .grok, .copilot, .meta: return .device
-        case .mistral: return .browser
-        case .junie: return .app
+        case .claude, .codex, .antigravity, .mistral: return .browser
+        case .grok, .copilot: return .device
         }
     }
 
@@ -25,8 +21,7 @@ extension ServiceType {
         case .claude: return .claudeLogin
         case .codex: return .codexLogin
         case .antigravity: return .antigravityLogin
-        case .kimi: return .kimiLogin
-        case .junie, .grok, .copilot, .meta, .mistral: return nil
+        case .grok, .copilot, .mistral: return nil
         }
     }
 }
@@ -58,7 +53,6 @@ struct ProviderConnect: Equatable {
 enum ConnectOutcome: Equatable {
     case started(ProviderConnect)
     case alreadyRunning
-    case needsApp
 }
 
 /// Connect, cancel, remove account, the provider switch and Droid's models:
@@ -68,7 +62,6 @@ enum ConnectOutcome: Equatable {
 final class ProviderController: ObservableObject {
     let serverManager: ServerManager
     let copilotGateway: CopilotGatewayManager
-    let metaMuseAuth: MetaMuseAuthManager
     let authManager: AuthManager
 
     @Published private(set) var connects: [ServiceType: ProviderConnect] = [:]
@@ -92,12 +85,10 @@ final class ProviderController: ObservableObject {
     init(
         serverManager: ServerManager,
         copilotGateway: CopilotGatewayManager,
-        metaMuseAuth: MetaMuseAuthManager,
         authManager: AuthManager = AuthManager()
     ) {
         self.serverManager = serverManager
         self.copilotGateway = copilotGateway
-        self.metaMuseAuth = metaMuseAuth
         self.authManager = authManager
         authManager.checkAuthStatus()
         refreshFactoryStatus()
@@ -106,14 +97,12 @@ final class ProviderController: ObservableObject {
         observers.append(center.addObserver(forName: .authDirectoryChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.authManager.checkAuthStatus() }
         })
-        for name in [Notification.Name.metaAccountsChanged, .mistralAccountsChanged] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.authManager.checkAuthStatus()
-                    self?.refreshFactoryStatus()
-                }
-            })
-        }
+        observers.append(center.addObserver(forName: .mistralAccountsChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.authManager.checkAuthStatus()
+                self?.refreshFactoryStatus()
+            }
+        })
     }
 
     deinit {
@@ -124,7 +113,6 @@ final class ProviderController: ObservableObject {
 
     func isAuthenticating(_ type: ServiceType) -> Bool {
         switch type {
-        case .meta: return metaMuseAuth.state == .authenticating
         case .copilot: return copilotGateway.isAuthenticating
         default: return launching.contains(type)
         }
@@ -133,7 +121,6 @@ final class ProviderController: ObservableObject {
     /// Whether a sign-in for `type` is running now, whoever started it.
     func isConnecting(_ type: ServiceType) -> Bool {
         switch type {
-        case .meta: return metaMuseAuth.state == .authenticating
         case .copilot: return copilotGateway.isAuthenticating
         default: return connects[type]?.isRunning == true
         }
@@ -145,7 +132,6 @@ final class ProviderController: ObservableObject {
     /// window shows in its alert.
     @discardableResult
     func connect(_ type: ServiceType, replacing: Bool, onMessage: ((String) -> Void)? = nil) -> ConnectOutcome {
-        guard type.connectKind != .app else { return .needsApp }
         if isConnecting(type) {
             guard replacing else { return .alreadyRunning }
             cancelConnect(type)
@@ -160,8 +146,6 @@ final class ProviderController: ObservableObject {
             startGrok(generation: generation, onMessage: onMessage)
         case .copilot:
             startCopilot(generation: generation, onMessage: onMessage)
-        case .meta:
-            startMeta(generation: generation, onMessage: onMessage)
         case .mistral:
             startMistral(generation: generation, onMessage: onMessage)
         default:
@@ -178,8 +162,6 @@ final class ProviderController: ObservableObject {
             grokSession = nil
         case .copilot:
             copilotGateway.cancelAuthentication()
-        case .meta:
-            metaMuseAuth.cancelAuthentication()
         case .mistral:
             mistralSignInTask?.cancel()
             mistralSignInTask = nil
@@ -277,16 +259,10 @@ final class ProviderController: ObservableObject {
             return "🌐 Browser opened for Codex authentication.\n\nPlease complete the login in your browser.\n\nThe app will automatically detect your credentials."
         case .antigravity:
             return "🌐 Browser opened for Antigravity authentication.\n\nYou must have Google Antigravity installed before adding an Antigravity account.\n\nPlease complete the login in your browser.\n\nThe app will automatically detect your credentials.\n\nIf having issues, run in terminal:\n/Applications/DroidProxy.app/Contents/Resources/cli-proxy-api --config ~/.cli-proxy-api/merged-config.yaml -antigravity-login"
-        case .kimi:
-            return "🌐 Browser opened for Kimi authentication.\n\nPlease complete the login in your browser.\n\nThe app will automatically detect your credentials."
-        case .junie:
-            return "✓ Successfully saved Junie API Key."
         case .grok:
             return "🌐 Browser opened for Grok (xAI) authentication.\n\nApprove access for SuperGrok / X Premium+, then DroidProxy will save credentials automatically."
         case .copilot:
             return "🌐 GitHub Copilot sign-in started."
-        case .meta:
-            return "🌐 Meta Muse sign-in started."
         case .mistral:
             return "🌐 Mistral sign-in started."
         }
@@ -358,30 +334,6 @@ final class ProviderController: ObservableObject {
         )
     }
 
-    private func startMeta(generation: Int, onMessage: ((String) -> Void)?) {
-        metaMuseAuth.startAuthentication(
-            onDeviceCode: { [weak self] code, verificationURL in
-                DispatchQueue.main.async {
-                    self?.showCode(.meta, generation, code: code, uri: verificationURL.absoluteString)
-                }
-            },
-            completion: { [weak self] result in
-                DispatchQueue.main.async {
-                    guard let self, self.isCurrent(.meta, generation) else { return }
-                    switch result {
-                    case .success:
-                        self.finishConnect(.meta, generation)
-                        onMessage?("Meta Muse connected.\n\nMuse Wonder 1.0 and Muse Wonder 1.0 Contributor are now available. Re-apply Factory custom models to pick them up.")
-                    case .failure(let error):
-                        self.failConnect(.meta, generation, "Meta Muse sign-in failed: \(error.localizedDescription)")
-                        onMessage?("Meta Muse authentication failed: \(error.localizedDescription)")
-                    }
-                    self.refreshFactoryStatus()
-                }
-            }
-        )
-    }
-
     private func startMistral(generation: Int, onMessage: ((String) -> Void)?) {
         mistralSignInTask?.cancel()
         launching.insert(.mistral)
@@ -429,38 +381,12 @@ final class ProviderController: ObservableObject {
         return .success(())
     }
 
-    /// Junie connects with an API key typed into the Settings window.
-    func saveJunieAPIKey(_ apiKey: String) -> String? {
-        guard !apiKey.isEmpty else { return nil }
-
-        let fileURL = AuthPaths.authDirectory.appendingPathComponent("junie.json")
-        let json: [String: Any] = [
-            "type": "junie",
-            "email": "junie-user",
-            "apiKey": apiKey,
-            "disabled": false
-        ]
-
-        do {
-            try FileManager.default.createDirectory(at: AuthPaths.authDirectory, withIntermediateDirectories: true)
-            let data = try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted])
-            try data.write(to: fileURL)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
-            NSLog("[ProviderController] Saved Junie API Key with secure permissions to \(fileURL.path)")
-            authManager.checkAuthStatus()
-            return "✓ Successfully added Junie API Key."
-        } catch {
-            NSLog("[ProviderController] Failed to save Junie API Key: \(error.localizedDescription)")
-            return "Failed to save Junie API Key: \(error.localizedDescription)"
-        }
-    }
-
     // MARK: - Accounts
 
     /// Forgets an account. Removing a backend account restarts a running
     /// backend around the file deletion, as the Settings window always has.
     func removeAccount(_ account: AuthAccount, completion: @escaping (Bool) -> Void) {
-        if account.type == .meta || account.type == .mistral {
+        if account.type == .mistral {
             let removed = authManager.deleteAccount(account)
             refreshFactoryStatus()
             completion(removed)
@@ -507,12 +433,6 @@ final class ProviderController: ObservableObject {
             } else if !enabled {
                 copilotGateway.stop()
                 cancelConnect(.copilot)
-            }
-        case .meta:
-            if enabled {
-                metaMuseAuth.refreshAPIKeyIfNeeded()
-            } else {
-                cancelConnect(.meta)
             }
         case .mistral:
             if !enabled { cancelConnect(.mistral) }

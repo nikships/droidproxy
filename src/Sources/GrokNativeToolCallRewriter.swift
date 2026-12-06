@@ -22,7 +22,7 @@ enum GrokNativeToolCallRewriter {
     static let callsEnd = "<|tool_calls_end|>"
     static let sep = "<|tool_sep|>"
 
-    /// Any model id containing `grok` (for example `grok-4.7`). Composer and Junie do not.
+    /// Any model id containing `grok` (for example `grok-4.7`).
     static func shouldRewrite(model: String?) -> Bool {
         guard let model, !model.isEmpty else { return false }
         return model.range(of: "grok", options: .caseInsensitive) != nil

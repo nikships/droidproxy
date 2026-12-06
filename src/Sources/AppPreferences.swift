@@ -7,10 +7,6 @@ enum AppPreferences {
     static let gpt61SolFastModeKey = "gpt61SolFastMode"
     static let gpt61TerraFastModeKey = "gpt61TerraFastMode"
     static let gpt6LunaFastModeKey = "gpt6LunaFastMode"
-    /// Applies the contributor variant of each Muse Wonder model instead of the base
-    /// model. Factory custom models include exactly one variant per Wonder model,
-    /// never both.
-    static let metaContributorModeKey = "metaContributorMode"
     static let allowRemoteKey = "allowRemote"
     static let secretKeyKey = "secretKey"
     static let bindAddressKey = "bindAddress"
@@ -25,7 +21,6 @@ enum AppPreferences {
     static let defaultGpt61SolFastMode = false
     static let defaultGpt61TerraFastMode = false
     static let defaultGpt6LunaFastMode = false
-    static let defaultMetaContributorMode = false
     static let defaultAllowRemote = false
     static let defaultSecretKey = ""
     static let defaultBindAddress = "127.0.0.1"
@@ -51,10 +46,6 @@ enum AppPreferences {
 
     static var gpt6LunaFastMode: Bool {
         UserDefaults.standard.bool(forKey: gpt6LunaFastModeKey)
-    }
-
-    static var metaContributorMode: Bool {
-        UserDefaults.standard.bool(forKey: metaContributorModeKey)
     }
 
     static var allowRemote: Bool {

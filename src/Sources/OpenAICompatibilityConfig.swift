@@ -2,11 +2,11 @@ import Foundation
 
 /// Builds the single top-level `openai-compatibility:` block of the merged
 /// CLIProxyAPI config. The backend's YAML parser rejects a repeated mapping key,
-/// so every provider that routes through this mechanism (Meta Muse, Mistral)
+/// so every provider that routes through this mechanism
 /// contributes an `Entry` here instead of writing the key itself.
 enum OpenAICompatibilityConfig {
     struct Entry: Equatable {
-        /// Names the provider in the comment above the block, e.g. "Meta Muse subscription".
+        /// Names the provider in the comment above the block.
         let comment: String
         let name: String
         let baseURL: String
@@ -34,8 +34,7 @@ enum OpenAICompatibilityConfig {
         return lines.joined(separator: "\n") + "\n"
     }
 
-    /// Keys keep the default encoder (it writes `/` as `\/`, a valid YAML escape) so the
-    /// Meta-only output stays byte-identical to what DroidProxy wrote before this builder.
+    /// Keys retain their existing JSON encoding (including escaped slashes).
     private static func quoted(_ value: String, escapingSlashes: Bool = false) -> String {
         let encoder = JSONEncoder()
         if !escapingSlashes { encoder.outputFormatting = .withoutEscapingSlashes }

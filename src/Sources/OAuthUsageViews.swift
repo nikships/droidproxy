@@ -18,7 +18,7 @@ struct OAuthUsageDashboard: View {
     var body: some View {
         Group {
             if accounts.isEmpty {
-                Text("Connect Codex, Claude, Grok, Meta Muse, or Antigravity OAuth accounts to show quota windows.")
+                Text("Connect Codex, Claude, Grok, Antigravity, or Mistral accounts to show quota windows.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             } else {
@@ -332,7 +332,6 @@ private func usageIconName(for provider: ServiceType) -> String? {
     case .claude: return "icon-claude.png"
     case .codex: return "icon-codex.png"
     case .grok: return "icon-grok.svg"
-    case .meta: return "icon-meta.svg"
     case .antigravity: return "icon-gemini.png"
     case .mistral: return "icon-mistral.svg"
     default: return nil

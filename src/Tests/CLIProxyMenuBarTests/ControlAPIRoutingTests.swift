@@ -138,11 +138,17 @@ final class ControlAPIRoutingTests: XCTestCase {
         XCTAssertNotNil(body["error"] as? String)
     }
 
-    func testConnectForAppOnlyProviderIs400() async throws {
-        backend.connectOutcome = .needsApp
-        let (status, body) = try await call("POST", "/connect", json: #"{"provider":"junie"}"#)
-        XCTAssertEqual(status, 400)
-        XCTAssertNotNil(body["error"] as? String)
+    func testRetiredProvidersAreRejectedByAllProviderActions() async throws {
+        for provider in ["kimi", "junie", "meta"] {
+            for route in ["/connect", "/connect/cancel", "/providers", "/accounts/remove"] {
+                let result = try await call(
+                    "POST", route, json: "{\"provider\":\"\(provider)\",\"enabled\":true,\"account\":\"old\"}"
+                )
+                XCTAssertEqual(result.status, 400)
+                XCTAssertEqual(result.body["error"] as? String, "DroidProxy has no provider \"\(provider)\".")
+            }
+        }
+        XCTAssertTrue(backend.calls.isEmpty)
     }
 
     func testUnknownOrMissingProviderIs400() async throws {
@@ -176,10 +182,10 @@ final class ControlAPIRoutingTests: XCTestCase {
     }
 
     func testCancel() async throws {
-        let (status, body) = try await call("POST", "/connect/cancel", json: #"{"provider":"meta"}"#)
+        let (status, body) = try await call("POST", "/connect/cancel", json: #"{"provider":"grok"}"#)
         XCTAssertEqual(status, 200)
         XCTAssertTrue(body.isEmpty)
-        XCTAssertEqual(backend.calls, ["cancel meta"])
+        XCTAssertEqual(backend.calls, ["cancel grok"])
     }
 
     func testRemoveAccountAnswersStatus() async throws {
@@ -199,11 +205,11 @@ final class ControlAPIRoutingTests: XCTestCase {
     }
 
     func testProviderSwitch() async throws {
-        let (status, body) = try await call("POST", "/providers", json: #"{"provider":"kimi","enabled":false}"#)
+        let (status, body) = try await call("POST", "/providers", json: #"{"provider":"grok","enabled":false}"#)
         XCTAssertEqual(status, 200)
         XCTAssertNotNil(body["providers"])
-        XCTAssertEqual(backend.calls, ["enable kimi false"])
-        let notBool = try await call("POST", "/providers", json: #"{"provider":"kimi","enabled":"no"}"#)
+        XCTAssertEqual(backend.calls, ["enable grok false"])
+        let notBool = try await call("POST", "/providers", json: #"{"provider":"grok","enabled":"no"}"#)
         XCTAssertEqual(notBool.status, 400)
     }
 
@@ -234,8 +240,8 @@ final class ControlAPIRoutingTests: XCTestCase {
                 availability: .exhausted(until: until, window: "5-hour", account: "a@b.com")
             ),
             ControlModel(id: "custom:droidproxy:grok-4.7", name: "Grok 4.7", provider: "grok", availability: .signedOut),
-            ControlModel(id: "custom:droidproxy:kimi-k3", name: "Kimi K3", provider: "kimi", availability: .disabled),
-            ControlModel(id: "custom:droidproxy:junie-gpt-6.1-sol", name: "Junie Sol 6.1", provider: "junie", availability: .unknown),
+            ControlModel(id: "custom:droidproxy:ag-c55s-high", name: "Claude Sonnet 5.5", provider: "antigravity", availability: .disabled),
+            ControlModel(id: "custom:droidproxy:copilot-gpt-test", name: "GPT Test", provider: "copilot", availability: .unknown),
             ControlModel(
                 id: "custom:droidproxy:gpt-6-luna",
                 name: "GPT 6 Luna",

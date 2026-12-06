@@ -21,7 +21,7 @@ enum AvailabilityJudge {
     }
 
     /// Providers DroidProxy reads quota for (`OAuthUsageTracker`).
-    static let providersWithUsage: Set<ServiceType> = [.claude, .codex, .grok, .meta, .mistral]
+    static let providersWithUsage: Set<ServiceType> = [.claude, .codex, .grok, .mistral]
 
     /// Model families a usage window can be named for, as in Claude's
     /// "Weekly (Opus)" and "Weekly (Sonnet)".

@@ -2,13 +2,13 @@ import XCTest
 @testable import CLIProxyMenuBar
 
 final class OpenAICompatibilityConfigTests: XCTestCase {
-    private func meta(_ keys: [String]) -> OpenAICompatibilityConfig.Entry {
+    private func example(_ keys: [String]) -> OpenAICompatibilityConfig.Entry {
         OpenAICompatibilityConfig.Entry(
-            comment: "Meta Muse subscription",
-            name: "meta",
-            baseURL: "https://api.meta.ai/v1",
+            comment: "Example provider",
+            name: "example",
+            baseURL: "https://example.invalid/v1",
             apiKeys: keys,
-            models: ["muse-wonder-1.0", "muse-wonder-1.0-contributor", "muse-wonder-full-1.0", "muse-wonder-full-1.0-contributor"]
+            models: ["example-model", "example-model-contributor", "example-full", "example-full-contributor"]
         )
     }
 
@@ -19,39 +19,39 @@ final class OpenAICompatibilityConfigTests: XCTestCase {
         )
     }
 
-    func testMetaAloneKeepsTheExistingBytes() {
+    func testRendersOneProviderWithMultipleKeysAndModels() {
         let expected = """
 
-        # Meta Muse subscription (auto-added by DroidProxy)
+        # Example provider (auto-added by DroidProxy)
         openai-compatibility:
-          - name: "meta"
-            base-url: "https://api.meta.ai/v1"
+          - name: "example"
+            base-url: "https://example.invalid/v1"
             api-key-entries:
               - api-key: "k1"
               - api-key: "k2"
             models:
-              - name: "muse-wonder-1.0"
-              - name: "muse-wonder-1.0-contributor"
-              - name: "muse-wonder-full-1.0"
-              - name: "muse-wonder-full-1.0-contributor"
+              - name: "example-model"
+              - name: "example-model-contributor"
+              - name: "example-full"
+              - name: "example-full-contributor"
 
         """
-        XCTAssertEqual(OpenAICompatibilityConfig.render([meta(["k1", "k2"])]), expected)
+        XCTAssertEqual(OpenAICompatibilityConfig.render([example(["k1", "k2"])]), expected)
     }
 
-    func testMetaAndMistralShareOneTopLevelKey() {
-        let config = OpenAICompatibilityConfig.render([meta(["m"]), mistral(["a", "b"])])
+    func testProvidersShareOneTopLevelKey() {
+        let config = OpenAICompatibilityConfig.render([example(["m"]), mistral(["a", "b"])])
         XCTAssertEqual(config.components(separatedBy: "openai-compatibility:").count - 1, 1)
         XCTAssertEqual(config.components(separatedBy: "\n  - name:").count - 1, 2)
-        XCTAssertTrue(config.contains("# Meta Muse subscription (auto-added by DroidProxy)"))
+        XCTAssertTrue(config.contains("# Example provider (auto-added by DroidProxy)"))
         XCTAssertTrue(config.contains("# Mistral (auto-added by DroidProxy)"))
         XCTAssertTrue(config.contains("  - name: \"mistral\"\n    base-url: \"https://api.mistral.ai/v1\""))
         XCTAssertEqual(config.components(separatedBy: "- api-key:").count - 1, 3)
     }
 
-    func testMistralAloneOmitsMeta() {
-        let config = OpenAICompatibilityConfig.render([meta([]), mistral(["a"])])
-        XCTAssertFalse(config.contains("meta"))
+    func testProviderWithoutKeysIsOmitted() {
+        let config = OpenAICompatibilityConfig.render([example([]), mistral(["a"])])
+        XCTAssertFalse(config.contains("example"))
         XCTAssertTrue(config.contains("\"mistral\""))
     }
 
@@ -63,6 +63,6 @@ final class OpenAICompatibilityConfigTests: XCTestCase {
 
     func testNoEntriesOrNoKeysRenderNothing() {
         XCTAssertEqual(OpenAICompatibilityConfig.render([]), "")
-        XCTAssertEqual(OpenAICompatibilityConfig.render([meta([]), mistral([])]), "")
+        XCTAssertEqual(OpenAICompatibilityConfig.render([example([]), mistral([])]), "")
     }
 }

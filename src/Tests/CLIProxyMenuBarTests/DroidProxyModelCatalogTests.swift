@@ -54,18 +54,12 @@ final class DroidProxyModelCatalogTests: XCTestCase {
             "custom:droidproxy:ag-c55o-high": "claude-opus-5-5",
             "custom:droidproxy:ag-c46s-thinking": "claude-sonnet-4-6",
             "custom:droidproxy:ag-c46o-thinking": "claude-opus-4-6",
-            "custom:droidproxy:kimi-k3.1-pro": "kimi-k3.1-pro",
-            "custom:droidproxy:kimi-k3.1-pro-highspeed": "kimi-k3.1-pro",
-            "custom:droidproxy:kimi-k3": "kimi-k3",
-            "custom:droidproxy:kimi-k2.6": "kimi-k2.6",
-            "custom:droidproxy:junie-claude-opus-5-5": "claude-opus-5-5",
-            "custom:droidproxy:junie-gpt-6.1-sol": "gpt-6.1-sol",
             "custom:droidproxy:grok-4.7": "grok-4.7",
             "custom:droidproxy:grok-4.7-build-fast": "grok-4.7"
         ]
 
         let staticEntries = DroidProxyModelCatalog.settingsModels {
-            $0 != "copilot" && $0 != "meta" && $0 != "mistral"
+            $0 != "copilot" && $0 != "mistral"
         }
         let actual = Dictionary(uniqueKeysWithValues: staticEntries.compactMap { entry -> (String, String?)? in
             guard let id = entry["id"] as? String else { return nil }
@@ -74,11 +68,6 @@ final class DroidProxyModelCatalogTests: XCTestCase {
         XCTAssertEqual(Set(actual.keys), Set(expected.keys))
         for (id, baseModelID) in expected {
             XCTAssertEqual(actual[id] ?? nil, baseModelID, id)
-        }
-
-        for model in ["muse-wonder-1.0", "muse-wonder-1.0-contributor", "muse-wonder-full-1.0", "muse-wonder-full-1.0-contributor"] {
-            let entry = DroidProxyModelCatalog.museModel(baseModel: model, idSlug: model, displayName: model).settingsEntry
-            XCTAssertNil(entry["baseModelId"], model)
         }
     }
 
@@ -149,30 +138,35 @@ final class DroidProxyModelCatalogTests: XCTestCase {
         XCTAssertTrue(FactoryModels.status(settingsAt: url, expected: expected, catalogIDs: catalogIDs).isApplied)
     }
 
-    func testBothMuseVariantsApplyMaxReasoning() {
-        for model in ["muse-wonder-1.0", "muse-wonder-1.0-contributor"] {
-            let entry = DroidProxyModelCatalog.museModel(
-                baseModel: model, idSlug: model, displayName: model
-            ).settingsEntry
-            XCTAssertEqual(entry["model"] as? String, model)
-            XCTAssertEqual(entry["defaultReasoningEffort"] as? String, "max")
-            XCTAssertEqual(entry["reasoningEffort"] as? String, "max")
-            XCTAssertEqual(entry["supportedReasoningEfforts"] as? [String],
-                           ["minimal", "low", "medium", "high", "xhigh", "max"])
-        }
+    func testReapplyRemovesRetiredProxyModelsButKeepsUnrelatedCustomModels() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("settings.json")
+        let retired = [
+            "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "kimi-k3", "kimi-k2.6",
+            "junie-claude-opus-5-5", "junie-gpt-6.1-sol", "muse-wonder-1.0",
+            "muse-wonder-1.0-contributor", "muse-wonder-full-1.0", "muse-wonder-full-1.0-contributor"
+        ].map { "custom:droidproxy:\($0)" }
+        let customID = "custom:my-kimi"
+        let original = try JSONSerialization.data(withJSONObject: [
+            "customModels": (retired + [customID]).map { ["id": $0] }
+        ])
+        try original.write(to: url)
+
+        let expected = DroidProxyModelCatalog.settingsModels()
+        let catalogIDs = DroidProxyModelCatalog.allSettingsIDs
+        XCTAssertTrue(catalogIDs.isDisjoint(with: retired))
+        XCTAssertTrue(FactoryModels.status(settingsAt: url, expected: expected, catalogIDs: catalogIDs).stale)
+
+        let result = try FactoryModels.apply(settingsAt: url, models: expected, catalogIDs: catalogIDs)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(result.backup)), original)
+        let settings = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let models = try XCTUnwrap(settings["customModels"] as? [[String: Any]])
+        XCTAssertEqual(models.compactMap { $0["id"] as? String }, [customID] + expected.compactMap { $0["id"] as? String })
+        XCTAssertTrue(FactoryModels.status(settingsAt: url, expected: expected, catalogIDs: catalogIDs).isApplied)
     }
-    func testMuseWonderFullVariantsApplyMaxReasoning() {
-        for model in ["muse-wonder-full-1.0", "muse-wonder-full-1.0-contributor"] {
-            let entry = DroidProxyModelCatalog.museModel(
-                baseModel: model, idSlug: model, displayName: model
-            ).settingsEntry
-            XCTAssertEqual(entry["model"] as? String, model)
-            XCTAssertEqual(entry["defaultReasoningEffort"] as? String, "max")
-            XCTAssertEqual(entry["reasoningEffort"] as? String, "max")
-            XCTAssertEqual(entry["supportedReasoningEfforts"] as? [String],
-                           ["minimal", "low", "medium", "high", "xhigh", "max"])
-        }
-    }
+
     func testFable52ExposesFullEffortLevels() throws {
         let fable = try XCTUnwrap(settingsEntry(id: "custom:droidproxy:fable-5-2"))
 
@@ -225,33 +219,9 @@ final class DroidProxyModelCatalogTests: XCTestCase {
 
     }
 
-    func testJunieExposesOnlyOpus55AndSol61() throws {
-        let junieIds = Set(DroidProxyModelCatalog.settingsModels { $0 == "junie" }
-            .compactMap { $0["id"] as? String })
-        XCTAssertEqual(junieIds, [
-            "custom:droidproxy:junie-claude-opus-5-5",
-            "custom:droidproxy:junie-gpt-6.1-sol"
-        ])
-
-        let sol = try XCTUnwrap(settingsEntry(id: "custom:droidproxy:junie-gpt-6.1-sol"))
-        XCTAssertEqual(sol["model"] as? String, "junie-gpt-6.1-sol")
-        XCTAssertEqual(sol["displayName"] as? String, "DroidProxy: Junie Sol 6.1")
-        XCTAssertEqual(sol["provider"] as? String, "openai")
-        XCTAssertEqual(sol["baseUrl"] as? String, "http://localhost:8317/v1")
-        XCTAssertEqual(sol["defaultReasoningEffort"] as? String, "xhigh")
-        XCTAssertEqual(sol["supportedReasoningEfforts"] as? [String], ["low", "medium", "high", "xhigh", "max"])
-    }
-
-    func testJunieVendorHeaderFollowsBackendModel() {
-        XCTAssertEqual(ThinkingProxy.junieLLMVendor(forModel: "gpt-6.1-sol"), "openai")
-        XCTAssertEqual(ThinkingProxy.junieLLMVendor(forModel: "claude-opus-5-5"), "anthropic")
-        XCTAssertEqual(ThinkingProxy.junieLLMVendor(forModel: nil), "anthropic")
-    }
-
     func testSonnet55UsesNativeModelIDAndExposesFullLevels() throws {
         let sonnet = try XCTUnwrap(settingsEntry(id: "custom:droidproxy:sonnet-5-5"))
         XCTAssertNil(settingsEntry(id: "custom:droidproxy:sonnet-5"))
-        XCTAssertNil(settingsEntry(id: "custom:droidproxy:junie-claude-sonnet-5-5"))
 
         XCTAssertEqual(sonnet["model"] as? String, "claude-sonnet-5-5")
         XCTAssertEqual(sonnet["displayName"] as? String, "DroidProxy: Sonnet 5.5")
@@ -356,40 +326,6 @@ final class DroidProxyModelCatalogTests: XCTestCase {
         XCTAssertEqual(models.dropFirst().compactMap { $0["model"] as? String },
                        ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"])
         XCTAssertTrue(FactoryModels.status(settingsAt: url, expected: expected, catalogIDs: catalogIDs).isApplied)
-    }
-
-    func testKimiK3UsesMaxReasoningMetadata() throws {
-        let kimiK3 = try XCTUnwrap(settingsEntry(id: "custom:droidproxy:kimi-k3"))
-
-        XCTAssertEqual(kimiK3["model"] as? String, "kimi-k3")
-        XCTAssertEqual(kimiK3["provider"] as? String, "openai")
-        XCTAssertEqual(kimiK3["baseUrl"] as? String, "http://localhost:8317/v1")
-        XCTAssertEqual(kimiK3["displayName"] as? String, "DroidProxy: Kimi K3")
-        XCTAssertEqual(kimiK3["maxOutputTokens"] as? Int, 65536)
-        XCTAssertEqual(kimiK3["enableThinking"] as? Bool, true)
-        XCTAssertEqual(kimiK3["reasoningEffort"] as? String, "max")
-        XCTAssertEqual(kimiK3["defaultReasoningEffort"] as? String, "max")
-        XCTAssertEqual(kimiK3["supportedReasoningEfforts"] as? [String], ["max"])
-
-        let modelsWithoutKimi = DroidProxyModelCatalog.settingsModels { $0 != "kimi" }
-        XCTAssertFalse(modelsWithoutKimi.contains { ($0["id"] as? String) == "custom:droidproxy:kimi-k3" })
-    }
-
-    func testKimiK31ProUsesMaxReasoningMetadata() throws {
-        for slug in ["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"] {
-            let kimi = try XCTUnwrap(settingsEntry(id: "custom:droidproxy:\(slug)"))
-            XCTAssertEqual(kimi["model"] as? String, slug)
-            XCTAssertEqual(kimi["provider"] as? String, "openai")
-            XCTAssertEqual(kimi["baseUrl"] as? String, "http://localhost:8317/v1")
-            XCTAssertEqual(kimi["maxOutputTokens"] as? Int, 65536, slug)
-            XCTAssertEqual(kimi["reasoningEffort"] as? String, "max", slug)
-            XCTAssertEqual(kimi["defaultReasoningEffort"] as? String, "max", slug)
-            XCTAssertEqual(kimi["supportedReasoningEfforts"] as? [String], ["max"], slug)
-        }
-
-        // 262144 is K2.6's context length, not its max output.
-        let k26 = try XCTUnwrap(settingsEntry(id: "custom:droidproxy:kimi-k2.6"))
-        XCTAssertEqual(k26["maxOutputTokens"] as? Int, 65536)
     }
 
     func testGemini38FlashHighUsesAntigravityModelMetadata() throws {

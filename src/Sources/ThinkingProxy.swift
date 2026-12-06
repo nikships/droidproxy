@@ -2,7 +2,7 @@ import Foundation
 import Network
 
 /**
- A lightweight HTTP proxy that forwards Claude / Codex / Gemini / Kimi requests to the
+ A lightweight HTTP proxy that forwards requests to the
  local CLIProxyAPI backend. Droid CLI controls per-session reasoning effort via Factory
  custom-model metadata, so this proxy no longer injects reasoning or thinking fields
  into request bodies. It still:
@@ -17,8 +17,6 @@ import Network
    support Gemini via the Responses API endpoint.
  - Rewrites Grok native `<|tool_calls_begin|>` markup leaked into chat-completion
    content into OpenAI `tool_calls` so Factory's generic OpenAI adapter executes them.
- - TLS-forwards Muse Wonder `/v1/responses` (and `/responses/compact`) to
-   `api.meta.ai` so CLIProxyAPI cannot translate Responses into Chat Completions.
 
  JSON edits and hot-path inspections are surgical (no full JSON re-serialization) so
  Anthropic prompt-cache key ordering is preserved and large prompts avoid parse overhead.
@@ -339,19 +337,6 @@ class ThinkingProxy {
                 modifiedBody = result
                 requestFields = inspectRequestJSONFields(in: modifiedBody)
             }
-            if isJunieModel(requestFields) {
-                guard isJunieEnabled() else {
-                    NSLog("[ThinkingProxy] Warning: Junie model requested but the provider is disabled in settings.")
-                    sendError(to: connection, statusCode: 400, message: "Junie provider is disabled in DroidProxy settings.")
-                    return
-                }
-                if let result = rewriteJunieModelAlias(jsonString: modifiedBody, fields: requestFields) {
-                    modifiedBody = result
-                    requestFields = inspectRequestJSONFields(in: modifiedBody)
-                }
-                forwardToJunie(method: method, path: rewrittenPath, version: httpVersion, headers: headers, body: modifiedBody, model: requestFields?.model, originalConnection: connection)
-                return
-            }
             if isGrokModel(requestFields) {
                 guard isGrokEnabled() else {
                     NSLog("[ThinkingProxy] Warning: Grok model requested but the provider is disabled in settings.")
@@ -372,24 +357,6 @@ class ThinkingProxy {
                     originalConnection: connection
                 )
                 return
-            }
-            if isMetaModel(requestFields) {
-                guard isMetaEnabled() else {
-                    NSLog("[ThinkingProxy] Warning: Meta Muse model requested but the provider is disabled in settings.")
-                    sendError(to: connection, statusCode: 400, message: "Meta Muse provider is disabled in DroidProxy settings.")
-                    return
-                }
-                if MetaMuseUpstream.shouldTLSForward(model: requestFields?.model, path: rewrittenPath) {
-                    forwardToMeta(
-                        method: method,
-                        path: rewrittenPath,
-                        version: httpVersion,
-                        headers: headers,
-                        body: modifiedBody,
-                        originalConnection: connection
-                    )
-                    return
-                }
             }
             if MistralRequestRewriter.isMistralModel(requestFields?.model),
                let result = MistralRequestRewriter.rewriteDeveloperRoles(modifiedBody) {
@@ -1104,153 +1071,11 @@ class ThinkingProxy {
         }))
     }
 
-    // MARK: - Junie (JetBrains AI) API Proxying
-    //
-    // Junie models (Claude and GPT) are served by the JetBrains Grazie backend. The
-    // bundled CLIProxyAPI has no JetBrains support, so we forward these
-    // directly over TLS using the permanent API key stored in junie.json. The DroidProxy
-    // model IDs carry a `junie-` prefix (e.g. `junie-claude-opus-5-5`, `junie-gpt-6.1-sol`)
-    // so they stay distinct from the OAuth entries; we strip that prefix before forwarding.
-    // Grazie picks the vendor adapter from `X-LLM-Model` (`anthropic` for Claude,
-    // `openai` for GPT); a missing header is a 400.
-
-    private static let junieHost = "ingrazzio-cloud-prod.labs.jb.gg"
-    private static let junieAgentHeader = "{\"name\":\"junie:cli\",\"version\":\"2144.7\"}"
-
-    private func isJunieModel(_ requestFields: RequestJSONFields?) -> Bool {
-        guard let model = requestFields?.model else {
-            return false
-        }
-        return model.hasPrefix("junie-")
-    }
-
-    private func isJunieEnabled() -> Bool {
-        if let saved = UserDefaults.standard.dictionary(forKey: "enabledProviders") as? [String: Bool] {
-            return saved["junie"] ?? true
-        }
-        return true
-    }
-
-    /// Strips the `junie-` prefix from the request body's `model` field so the
-    /// JetBrains backend receives the real model ID (e.g. `claude-opus-5-5`, `gpt-6.1-sol`).
-    private func rewriteJunieModelAlias(jsonString: String, fields: RequestJSONFields?) -> String? {
-        guard let model = fields?.model,
-              let modelLocation = fields?.modelLocation,
-              model.hasPrefix("junie-") else {
-            return nil
-        }
-
-        let backendModel = String(model.dropFirst("junie-".count))
-        var result = jsonString
-        result.replaceSubrange(modelLocation.valueRange, with: "\"\(backendModel)\"")
-        ThinkingProxy.fileLog("REWRITE MODEL: \(model) -> \(backendModel) (Junie alias)")
-        return result
-    }
-
-    /// Vendor adapter Grazie must use for a (prefix-stripped) Junie model ID.
-    static func junieLLMVendor(forModel model: String?) -> String {
-        (model ?? "").hasPrefix("gpt-") ? "openai" : "anthropic"
-    }
-
-    private func loadJunieApiKey() -> String? {
-        let authDir = AuthPaths.authDirectory
-        guard let files = try? FileManager.default.contentsOfDirectory(at: authDir, includingPropertiesForKeys: nil) else {
-            return nil
-        }
-        for file in files where file.pathExtension == "json" {
-            guard let data = try? Data(contentsOf: file),
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let type = json["type"] as? String,
-                  type.lowercased() == "junie",
-                  let apiKey = json["apiKey"] as? String,
-                  !(json["disabled"] as? Bool ?? false) else {
-                continue
-            }
-            return apiKey
-        }
-        return nil
-    }
-
-    private func forwardToJunie(method: String, path: String, version: String, headers: [(String, String)], body: String, model: String?, originalConnection: NWConnection) {
-        guard let apiKey = loadJunieApiKey() else {
-            NSLog("[ThinkingProxy] Error: No active Junie API key found")
-            sendError(to: originalConnection, statusCode: 401, message: "No active Junie API key found. Please add a Junie key in DroidProxy settings.")
-            return
-        }
-
-        let tlsOptions = NWProtocolTLS.Options()
-        let parameters = NWParameters(tls: tlsOptions, tcp: NWProtocolTCP.Options())
-
-        let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(Self.junieHost), port: 443)
-        let targetConnection = NWConnection(to: endpoint, using: parameters)
-
-        targetConnection.stateUpdateHandler = { [weak self] state in
-            guard let self = self else { return }
-            switch state {
-            case .ready:
-                var forwardedRequest = "\(method) \(path) \(version)\r\n"
-                // Strip client auth / hop-by-hop headers and anything provider-specific
-                // (anthropic-beta / anthropic-version) that the Grazie backend rejects.
-                // content-type is re-added below; OpenAI rejects a duplicated value
-                // ("application/json, application/json") that Anthropic tolerates.
-                let excludedHeaders: Set<String> = [
-                    "host", "content-length", "content-type", "connection", "transfer-encoding",
-                    "authorization", "anthropic-beta", "anthropic-version",
-                    "accept-encoding", "x-api-key"
-                ]
-                for (name, value) in headers {
-                    if !excludedHeaders.contains(name.lowercased()) {
-                        forwardedRequest += "\(name): \(value)\r\n"
-                    }
-                }
-
-                forwardedRequest += "Host: \(Self.junieHost)\r\n"
-                forwardedRequest += "Authorization: Bearer \(apiKey)\r\n"
-                forwardedRequest += "Content-Type: application/json\r\n"
-                forwardedRequest += "Accept-Encoding: identity\r\n"
-                forwardedRequest += "Grazie-Agent: \(Self.junieAgentHeader)\r\n"
-                forwardedRequest += "X-LLM-Model: \(Self.junieLLMVendor(forModel: model))\r\n"
-                forwardedRequest += "X-Keep-Path: true\r\n"
-                forwardedRequest += "X-Accept-EAP-License: true\r\n"
-                forwardedRequest += "Connection: close\r\n"
-                forwardedRequest += "Content-Length: \(body.utf8.count)\r\n\r\n"
-                forwardedRequest += body
-
-                if let requestData = forwardedRequest.data(using: .utf8) {
-                    targetConnection.send(content: requestData, completion: .contentProcessed({ error in
-                        if let error = error {
-                            NSLog("[ThinkingProxy] Send error to \(Self.junieHost): \(error)")
-                            targetConnection.cancel()
-                            originalConnection.cancel()
-                        } else {
-                            self.receiveJunieResponse(from: targetConnection, originalConnection: originalConnection)
-                        }
-                    }))
-                }
-
-            case .failed(let error):
-                NSLog("[ThinkingProxy] Connection to \(Self.junieHost) failed: \(error)")
-                self.sendError(to: originalConnection, statusCode: 502, message: "Bad Gateway - Could not connect to \(Self.junieHost)")
-                targetConnection.cancel()
-
-            default:
-                break
-            }
-        }
-
-        targetConnection.start(queue: .global(qos: .userInitiated))
-    }
-
-    private func receiveJunieResponse(from targetConnection: NWConnection, originalConnection: NWConnection) {
-        relayUpstreamResponse(from: targetConnection, originalConnection: originalConnection, label: "Junie")
-    }
-
     // MARK: - Grok (OAuth → cli-chat-proxy.grok.com)
     //
     // Credentials live in ~/.cli-proxy-api/grok-cli.json (type: grok-cli).
     // Attach the OAuth bearer and forward to the Grok Build proxy (api.x.ai for
-    // Grok Imagine only) — same TLS pattern as Junie, with path normalization
-    // and a single Content-Type.
+    // Grok Imagine only) with path normalization and a single Content-Type.
 
     private func isGrokModel(_ requestFields: RequestJSONFields?) -> Bool {
         guard let model = requestFields?.model else {
@@ -1385,137 +1210,12 @@ class ThinkingProxy {
         )
     }
 
-    // MARK: - Meta Muse (minted key → api.meta.ai Responses)
-
-    // Muse Wonder is Responses-native. CLIProxyAPI `openai-compatibility` always
-    // POSTs `/chat/completions` for `/v1/responses`, which returns `chatcmpl-*`
-    // ids and drops `reasoning.encrypted_content`. Completions still go through
-    // CLIProxyAPI so multi-account failover keeps working.
-
-    private func isMetaModel(_ requestFields: RequestJSONFields?) -> Bool {
-        MetaMuseUpstream.isMetaModel(requestFields?.model)
-    }
-
-    private func isMetaEnabled() -> Bool {
-        if let saved = UserDefaults.standard.dictionary(forKey: "enabledProviders") as? [String: Bool] {
-            return saved["meta"] ?? true
-        }
-        return true
-    }
-
-    /// The account currently serving Meta Responses traffic: the first usable
-    /// key, mirroring `MetaMuseCredentialStore.usableAPIKeys` ordering so the
-    /// sniffed usage snapshot is attributed to the key that was actually sent.
-    private func loadMetaServingAccount() -> MetaMuseAccount? {
-        MetaMuseCredentialStore.shared.accounts.first {
-            !$0.disabled && $0.credentials.apiKeyExpiresAt > Date() && !$0.credentials.apiKey.isEmpty
-        }
-    }
-
-    private func forwardToMeta(
-        method: String,
-        path: String,
-        version: String,
-        headers: [(String, String)],
-        body: String,
-        originalConnection: NWConnection
-    ) {
-        guard let servingAccount = loadMetaServingAccount() else {
-            NSLog("[ThinkingProxy] Error: No active Meta Muse API key found")
-            sendError(
-                to: originalConnection,
-                statusCode: 401,
-                message: "No active Meta Muse API key found. Connect Meta Muse in DroidProxy settings."
-            )
-            return
-        }
-        let apiKey = servingAccount.credentials.apiKey
-        let servingAccountID = servingAccount.id
-
-        let tlsOptions = NWProtocolTLS.Options()
-        let parameters = NWParameters(tls: tlsOptions, tcp: NWProtocolTCP.Options())
-        let host = MetaMuseUpstream.apiHost
-        let upstreamPath = MetaMuseUpstream.upstreamPath(path)
-        let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(host), port: 443)
-        let targetConnection = NWConnection(to: endpoint, using: parameters)
-
-        targetConnection.stateUpdateHandler = { [weak self] state in
-            guard let self = self else { return }
-            switch state {
-            case .ready:
-                var forwardedRequest = "\(method) \(upstreamPath) \(version)\r\n"
-                for (name, value) in MetaMuseUpstream.headersForForwarding(headers) {
-                    forwardedRequest += "\(name): \(value)\r\n"
-                }
-
-                forwardedRequest += "Host: \(host)\r\n"
-                forwardedRequest += "Authorization: Bearer \(apiKey)\r\n"
-                forwardedRequest += "Content-Type: application/json\r\n"
-                forwardedRequest += "Accept-Encoding: identity\r\n"
-                forwardedRequest += "Connection: close\r\n"
-                forwardedRequest += "Content-Length: \(body.utf8.count)\r\n\r\n"
-                forwardedRequest += body
-
-                ThinkingProxy.fileLog("FORWARD META: \(method) \(upstreamPath) -> \(host)")
-
-                if let requestData = forwardedRequest.data(using: .utf8) {
-                    targetConnection.send(content: requestData, completion: .contentProcessed({ error in
-                        if let error = error {
-                            NSLog("[ThinkingProxy] Send error to \(host): \(error)")
-                            targetConnection.cancel()
-                            originalConnection.cancel()
-                        } else {
-                            self.receiveMetaResponse(
-                                from: targetConnection,
-                                originalConnection: originalConnection,
-                                accountID: servingAccountID
-                            )
-                        }
-                    }))
-                } else {
-                    NSLog("[ThinkingProxy] Failed to encode Meta upstream request as UTF-8")
-                    self.sendError(to: originalConnection, statusCode: 500, message: "Failed to encode Meta Muse request.")
-                    targetConnection.cancel()
-                }
-
-            case .failed(let error):
-                NSLog("[ThinkingProxy] Connection to \(host) failed: \(error)")
-                self.sendError(to: originalConnection, statusCode: 502, message: "Bad Gateway - Could not connect to \(host)")
-                targetConnection.cancel()
-
-            default:
-                break
-            }
-        }
-
-        targetConnection.start(queue: .global(qos: .userInitiated))
-    }
-
-    private func receiveMetaResponse(
-        from targetConnection: NWConnection,
-        originalConnection: NWConnection,
-        accountID: String
-    ) {
-        relayUpstreamResponse(
-            from: targetConnection,
-            originalConnection: originalConnection,
-            label: "Meta",
-            metaUsageAccountID: accountID
-        )
-    }
-
-    /// Shared TLS upstream → client relay used by Junie / Grok / Meta paths.
-    /// `metaUsageAccountID` enables sniffing of `response.subscription_usage`
-    /// SSE events into `MetaMuseUsageStore`; relayed bytes pass through
-    /// unchanged and `metaUsagePending` carries the incomplete trailing SSE
-    /// line across chunks.
+    /// Relays Grok TLS responses to the client.
     private func relayUpstreamResponse(
         from targetConnection: NWConnection,
         originalConnection: NWConnection,
         label: String,
-        rewriteGrokNativeToolCalls: Bool = false,
-        metaUsageAccountID: String? = nil,
-        metaUsagePending: String = ""
+        rewriteGrokNativeToolCalls: Bool = false
     ) {
         if rewriteGrokNativeToolCalls {
             accumulateAndRewriteGrokResponse(
@@ -1543,16 +1243,11 @@ class ThinkingProxy {
                     self.relayUpstreamResponse(
                         from: targetConnection,
                         originalConnection: originalConnection,
-                        label: label,
-                        rewriteGrokNativeToolCalls: false,
-                        metaUsageAccountID: metaUsageAccountID,
-                        metaUsagePending: metaUsagePending
+                        label: label
                     )
                 }
                 return
             }
-
-            let nextPending = self.sniffMetaUsage(data, accountID: metaUsageAccountID, pending: metaUsagePending)
 
             originalConnection.send(content: data, completion: .contentProcessed({ sendError in
                 if let sendError = sendError {
@@ -1565,30 +1260,11 @@ class ThinkingProxy {
                     self.relayUpstreamResponse(
                         from: targetConnection,
                         originalConnection: originalConnection,
-                        label: label,
-                        rewriteGrokNativeToolCalls: false,
-                        metaUsageAccountID: metaUsageAccountID,
-                        metaUsagePending: nextPending
+                        label: label
                     )
                 }
             }))
         }
-    }
-
-    /// Records Meta subscription-usage snapshots from one relayed chunk and
-    /// returns the incomplete trailing SSE line for the next chunk. Bytes are
-    /// only inspected, never modified.
-    private func sniffMetaUsage(_ data: Data, accountID: String?, pending: String) -> String {
-        guard let accountID else { return pending }
-        let (nextPending, snapshots) = MetaMuseUsageSniffer.scan(chunk: data, pending: pending)
-        for snapshot in snapshots {
-            MetaMuseUsageStore.shared.record(accountID: accountID, snapshot: snapshot)
-            Self.fileLog(String(
-                format: "META USAGE: window=%.0f%% weekly=%.0f%%",
-                snapshot.windowUsedPercent, snapshot.weeklyUsedPercent
-            ))
-        }
-        return nextPending
     }
 
     /// Upper bound for buffered Grok rewriting. Beyond this we stop buffering

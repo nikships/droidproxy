@@ -7,7 +7,7 @@ import Foundation
 /// after roughly 30 seconds.
 ///
 /// Query parameters (both optional):
-/// - `provider`: `codex`, `claude`, `grok`, `meta`, `antigravity`, or `mistral`
+/// - `provider`: `codex`, `claude`, `grok`, `antigravity`, or `mistral`
 /// - `account`: the auth file name, email, or Settings display name
 enum UsageEndpoint {
     static let path = "/droidproxy/usage"
@@ -65,12 +65,11 @@ enum UsageEndpoint {
         let codex = isEnabled(.codex) ? candidates(.codex).filter { !$0.isDisabled && !$0.isExpired } : []
         let claude = isEnabled(.claude) ? candidates(.claude).filter { !$0.isDisabled && !$0.isExpired } : []
         let grok = isEnabled(.grok) ? OAuthUsageTracker.activeGrokAccounts(candidates(.grok)) : []
-        let meta = isEnabled(.meta) ? candidates(.meta).filter { !$0.isDisabled } : []
         let antigravity = isEnabled(.antigravity) ? candidates(.antigravity).filter { !$0.isDisabled && !$0.isExpired } : []
         let mistral = isEnabled(.mistral) ? candidates(.mistral).filter { !$0.isDisabled } : []
 
-        guard !(codex.isEmpty && claude.isEmpty && grok.isEmpty && meta.isEmpty && antigravity.isEmpty && mistral.isEmpty) else {
-            let known = [ServiceType.codex, .claude, .grok, .meta, .antigravity, .mistral].flatMap { snapshot[$0] ?? [] }
+        guard !(codex.isEmpty && claude.isEmpty && grok.isEmpty && antigravity.isEmpty && mistral.isEmpty) else {
+            let known = [ServiceType.codex, .claude, .grok, .antigravity, .mistral].flatMap { snapshot[$0] ?? [] }
             return Response(statusCode: 404, body: encode([
                 "error": "No matching enabled OAuth account",
                 "available": known.map { ["provider": $0.type.rawValue, "account": $0.displayName, "id": $0.id] }
@@ -81,7 +80,6 @@ enum UsageEndpoint {
             codex: codex,
             claude: claude,
             grok: grok,
-            meta: meta,
             antigravity: antigravity,
             mistral: mistral
         )

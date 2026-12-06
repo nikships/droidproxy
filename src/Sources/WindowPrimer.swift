@@ -7,7 +7,6 @@ import Foundation
 enum WindowPrimerProvider: String, CaseIterable, Identifiable {
     case claude
     case codex
-    case meta
 
     var id: String { rawValue }
 
@@ -15,7 +14,6 @@ enum WindowPrimerProvider: String, CaseIterable, Identifiable {
         switch self {
         case .claude: return .claude
         case .codex: return .codex
-        case .meta: return .meta
         }
     }
 
@@ -37,9 +35,7 @@ enum WindowPrimerProvider: String, CaseIterable, Identifiable {
 /// per account so the 5-hour window is already running when the user starts
 /// working. Nothing runs unless a provider's toggle is on.
 ///
-/// Meta requests go straight to `api.meta.ai` with each account's own key
-/// (the same request `MetaMuseUsageProbe` sends). Claude and Codex go through
-/// the local proxy exactly like real traffic, so they reuse its client
+/// Requests go through the local proxy exactly like real traffic, reusing its client
 /// identity handling. The proxy picks the account, so with several accounts the
 /// request is repeated once per enabled account: round-robin spreads them out,
 /// and in fill-first mode only the account actually serving traffic matters.
@@ -133,9 +129,6 @@ final class WindowPrimer {
     nonisolated static func applies(for provider: WindowPrimerProvider) async -> Bool {
         let accounts = (AuthManager().loadAccountsSnapshot()[provider.serviceType] ?? [])
             .filter { !$0.isDisabled && !$0.isExpired }
-        if provider == .meta {
-            return applies(accounts: accounts.map(OAuthUsageTracker.storedMetaUsage(for:)))
-        }
         var usages: [OAuthAccountUsage] = []
         for account in accounts {
             let cached = await OAuthUsageCache.shared.cachedUsage(for: account)
@@ -149,17 +142,6 @@ final class WindowPrimer {
         let isEnabled = (UserDefaults.standard.dictionary(forKey: "enabledProviders") as? [String: Bool])?[provider.serviceType.rawValue] ?? true
         guard isEnabled else { return 0 }
 
-        if provider == .meta {
-            let ids = MetaMuseCredentialStore.shared.accounts
-                .filter { !$0.disabled && $0.credentials.apiKeyExpiresAt > Date() }
-                .map(\.id)
-            var sent = 0
-            for id in ids where await MetaMuseUsageProbe.refresh(accountID: id, force: true) {
-                sent += 1
-            }
-            return sent
-        }
-
         let accounts = (AuthManager().loadAccountsSnapshot()[provider.serviceType] ?? [])
             .filter { !$0.isDisabled && !$0.isExpired }
         var sent = 0
@@ -169,20 +151,18 @@ final class WindowPrimer {
         return sent
     }
 
-    nonisolated static func proxyRequest(for provider: WindowPrimerProvider) -> (path: String, body: String)? {
+    nonisolated static func proxyRequest(for provider: WindowPrimerProvider) -> (path: String, body: String) {
         switch provider {
         case .claude:
             return ("/v1/messages", #"{"model":"claude-haiku-4-5-20251001","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}"#)
         case .codex:
             return ("/v1/chat/completions", #"{"model":"gpt-6-luna","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}"#)
-        case .meta:
-            return nil
         }
     }
 
     nonisolated private static func sendThroughProxy(_ provider: WindowPrimerProvider) async -> Bool {
-        guard let spec = proxyRequest(for: provider),
-              let url = URL(string: "http://\(UsageEndpoint.proxyHost):8317\(spec.path)") else { return false }
+        let spec = proxyRequest(for: provider)
+        guard let url = URL(string: "http://\(UsageEndpoint.proxyHost):8317\(spec.path)") else { return false }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 60

@@ -165,25 +165,23 @@ public sealed record DaemonState(
         var server = Prop(root, "server");
         var app = Prop(root, "app");
         var grok = Prop(root, "grok");
-        var meta = Prop(root, "meta");
         var paths = Prop(root, "paths");
 
         var providers = new List<ProviderInfo>();
         foreach (var p in Items(root, "providers"))
         {
+            var id = GetString(p, "id");
+            if (IsRetiredProvider(id)) continue;
+
             var accounts = Items(p, "accounts").Select(ac => new AccountInfo(
                 GetString(ac, "id"), GetString(ac, "displayName"),
                 GetBool(ac, "expired"), GetBool(ac, "disabled"))).ToList();
             var models = Items(p, "models").Select(m => new ModelInfo(
                 GetString(m, "slug"), GetString(m, "displayName"),
                 GetBool(m, "enabled"), GetBool(m, "installed"))).ToList();
-            var id = GetString(p, "id");
-            var (code, url) = id switch
-            {
-                "grok" => (GetString(grok, "userCode"), GetString(grok, "verificationUrl")),
-                "meta" => (GetString(meta, "deviceCode"), GetString(meta, "verificationUrl")),
-                _ => ("", ""),
-            };
+            var (code, url) = id == "grok"
+                ? (GetString(grok, "userCode"), GetString(grok, "verificationUrl"))
+                : ("", "");
             providers.Add(new ProviderInfo(
                 id, GetString(p, "name"), GetString(p, "icon"), GetString(p, "color"), GetString(p, "kind"),
                 GetBool(p, "enabled"), GetBool(p, "primerApplies"), GetBool(p, "authenticating"), code, url,
@@ -193,12 +191,15 @@ public sealed record DaemonState(
         var usage = new List<UsageInfo>();
         foreach (var ua in Items(Prop(root, "usage"), "accounts"))
         {
+            var provider = GetString(ua, "provider");
+            if (IsRetiredProvider(provider)) continue;
+
             var windows = Items(ua, "windows").Select(w => new WindowInfo(
                 GetString(w, "title"),
                 Prop(w, "remainingPercent") is { ValueKind: JsonValueKind.Number } r ? r.GetDouble() : null,
                 GetString(w, "resetText"))).ToList();
             usage.Add(new UsageInfo(
-                GetString(ua, "id"), GetString(ua, "provider"), GetString(ua, "providerName"),
+                GetString(ua, "id"), provider, GetString(ua, "providerName"),
                 GetString(ua, "email"), GetBool(ua, "loading"), GetString(ua, "error"),
                 windows, GetInt(Prop(ua, "resetCredits"), "availableCount")));
         }
@@ -223,6 +224,9 @@ public sealed record DaemonState(
             providers, usage,
             new SettingsInfo(flags, GetString(settings, "secretKey"), GetString(settings, "bindAddress")));
     }
+
+    // Older daemons can still report these IDs. Keep accepting other unknown providers.
+    private static bool IsRetiredProvider(string id) => id is "kimi" or "junie" or "meta";
 
     /// <summary>The named member of an object, or an undefined element for anything else.</summary>
     private static JsonElement Prop(JsonElement el, string name) =>

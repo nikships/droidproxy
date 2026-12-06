@@ -185,18 +185,14 @@ final class ModelAvailabilityTests: XCTestCase {
     }
 
     func testProvidersWithoutAUsageReaderAreUnknownOnceSignedIn() {
-        for provider in [ServiceType.antigravity, .kimi, .junie, .copilot] {
+        for provider in [ServiceType.antigravity, .copilot] {
             XCTAssertEqual(judge("some-model", provider: provider, accounts: [account("a")]), .unknown, provider.rawValue)
             XCTAssertEqual(judge("some-model", provider: provider, accounts: []), .signedOut, provider.rawValue)
             XCTAssertEqual(judge("some-model", provider: provider, enabled: false, accounts: [account("a")]), .disabled, provider.rawValue)
         }
     }
 
-    func testMetaAndGrokUseTheirWindows() {
-        XCTAssertEqual(
-            judge("muse-wonder-1.0", provider: .meta, accounts: [account("m")], usages: [usage("m", .meta, [window("5-hour", used: 100, resetsIn: 60)])]),
-            .exhausted(until: now.addingTimeInterval(60), window: "5-hour", account: "m@x.com")
-        )
+    func testGrokUsesItsWindows() {
         XCTAssertEqual(
             judge("grok-4.7", provider: .grok, accounts: [account("g")], usages: [usage("g", .grok, [window("Weekly", used: 55)])]),
             .ok

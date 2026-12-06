@@ -10,7 +10,7 @@ export default function ShowcaseVideoSection() {
             <Eyebrow index="09">Walkthrough</Eyebrow>
             <h2>See the local path in motion.</h2>
           </div>
-          <p>{noOrphan('Menu bar setup, localhost proxy, model registration, and provider routing — the same loop as the install steps.')}</p>
+          <p>{noOrphan('Menu bar setup, localhost proxy, model registration, and provider routing. This recording shows an earlier release; see the provider list above for current support.')}</p>
         </div>
 
         <div className="showcase-video-card">

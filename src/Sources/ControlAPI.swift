@@ -331,8 +331,6 @@ enum ControlAPI {
                     return .json(202, ["connecting": connectingObject(connect)])
                 case .alreadyRunning:
                     return .error(409, "A \(type.controlName) sign-in is already running.")
-                case .needsApp:
-                    return .error(400, "\(type.controlName) connects in DroidProxy's own window.")
                 }
             }
 
@@ -398,11 +396,8 @@ extension ServiceType {
         case .claude: return "Claude"
         case .codex: return "Codex"
         case .antigravity: return "Antigravity"
-        case .kimi: return "Kimi"
-        case .junie: return "Junie"
         case .grok: return "Grok"
         case .copilot: return "GitHub Copilot"
-        case .meta: return "Meta Muse"
         case .mistral: return "Mistral"
         }
     }

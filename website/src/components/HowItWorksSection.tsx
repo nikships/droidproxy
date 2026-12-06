@@ -5,7 +5,7 @@ const steps = [
   {
     num: '01',
     name: 'You sign in',
-    desc: 'Open Settings from the menu bar and sign in to Claude, ChatGPT, Antigravity, Copilot, Grok, Kimi, or Muse. Junie takes a JetBrains API key. Connect every lab, or just one.',
+    desc: 'Open Settings from the menu bar and sign in to Claude, ChatGPT, Antigravity, Copilot, and Grok. Connect every lab, or just one.',
     portLabel: 'handled by',
     port: 'DroidProxy',
   },

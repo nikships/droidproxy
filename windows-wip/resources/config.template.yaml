@@ -34,6 +34,7 @@ oauth-excluded-models:
     - "*"
   antigravity:
     - "*"
+  # Block legacy Kimi credentials in the shared auth directory.
   kimi:
     - "*"
   cursor:

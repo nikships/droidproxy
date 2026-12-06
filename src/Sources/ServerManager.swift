@@ -46,7 +46,6 @@ private struct RingBuffer<Element> {
 
 class ServerManager: ObservableObject {
     private var process: Process?
-    private var metaAccountsObserver: AnyCancellable?
     private var mistralAccountsObserver: AnyCancellable?
     @Published private(set) var isRunning = false
     private(set) var port = 8317
@@ -61,7 +60,7 @@ class ServerManager: ObservableObject {
     private var logBuffer: RingBuffer<String>
     private let maxLogLines = 1000
     private let processQueue = DispatchQueue(label: "io.automaze.droidproxy.server-process", qos: .userInitiated)
-    /// Serializes merged-config regeneration. `start()`, the Meta/Mistral account
+    /// Serializes merged-config regeneration. `start()`, the Mistral account
     /// observers (main queue) and the failover/provider toggles all call
     /// `getConfigPath()` from different queues; without one queue the last write
     /// can be an older snapshot (e.g. one that still lists a removed account).
@@ -80,8 +79,6 @@ class ServerManager: ObservableObject {
         .claude: "claude",
         .codex: "codex",
         .antigravity: "antigravity",
-        .kimi: "kimi",
-        .junie: "junie",
         .grok: "grok"
     ]
 
@@ -90,11 +87,6 @@ class ServerManager: ObservableObject {
         if let saved = UserDefaults.standard.dictionary(forKey: "enabledProviders") as? [String: Bool] {
             enabledProviders = saved
         }
-        metaAccountsObserver = NotificationCenter.default.publisher(for: .metaAccountsChanged)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                _ = self?.getConfigPath()
-            }
         mistralAccountsObserver = NotificationCenter.default.publisher(for: .mistralAccountsChanged)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -489,17 +481,13 @@ class ServerManager: ObservableObject {
             enabled: AppPreferences.sequentialAccountFailover
         )
 
-        // Append provider exclusions for any provider toggled off in the UI.
+        // Append to the bundled exclusion map, which already excludes retired providers.
         let disabledProviders = Self.oauthProviderKeys
             .filter { !isProviderEnabled($0.key) }
             .map { $0.value }
             .sorted()
-
-        if !disabledProviders.isEmpty {
-            configContent += "\n# Provider exclusions (auto-added by DroidProxy)\noauth-excluded-models:\n"
-            for provider in disabledProviders {
-                configContent += "  \(provider):\n    - \"*\"\n"
-            }
+        for provider in disabledProviders {
+            configContent += "  \(provider):\n    - \"*\"\n"
         }
 
         // One shared `openai-compatibility:` block: the backend rejects a repeated key.
@@ -509,10 +497,6 @@ class ServerManager: ObservableObject {
         let mistralAccounts = MistralCredentialStore.shared.accounts
         let mistralEnabled = isProviderEnabled(.mistral)
         configContent += OpenAICompatibilityConfig.render([
-            MetaMuseCredentialStore.compatibilityEntry(
-                accounts: MetaMuseCredentialStore.shared.accounts,
-                enabled: isProviderEnabled(.meta)
-            ),
             MistralCredentialStore.compatibilityEntry(accounts: mistralAccounts, enabled: mistralEnabled)
         ].compactMap { $0 })
 
@@ -525,7 +509,7 @@ class ServerManager: ObservableObject {
         let mergedConfigPath = authDir.appendingPathComponent("merged-config.yaml")
 
         do {
-            // The merged config carries Mistral (and Meta) keys, so the auth
+            // The merged config carries Mistral keys, so the auth
             // directory must be owner-only before the write lands in it: the
             // 0o600 chmod below runs after the file exists, which would
             // otherwise leave it briefly readable under a permissive umask.
@@ -607,7 +591,6 @@ enum AuthCommand: Equatable {
     case claudeLogin
     case codexLogin
     case antigravityLogin
-    case kimiLogin
 
     /// CLI flag passed to `cli-proxy-api` for this login flow.
     var loginFlag: String {
@@ -615,7 +598,6 @@ enum AuthCommand: Equatable {
         case .claudeLogin: return "-claude-login"
         case .codexLogin: return "-codex-login"
         case .antigravityLogin: return "-antigravity-login"
-        case .kimiLogin: return "-kimi-login"
         }
     }
 }

@@ -423,17 +423,14 @@ public sealed class ProviderViewModel : Observable, IKeyed
     public string Initial { get; private set => Set(ref field, value); } = "";
     public SolidColorBrush Brush { get; private set => Set(ref field, value); } = new();
     public SolidColorBrush TileBrush { get; private set => Set(ref field, value); } = new();
-    public bool IsJunie { get; private set => Set(ref field, value); }
     public bool HasModels { get; private set => Set(ref field, value); }
     public bool HasOptions { get; private set => Set(ref field, value); }
     public string ActionLabel { get; private set => Set(ref field, value); } = "";
-    public bool HasAction { get; private set => Set(ref field, value); }
     public bool Authenticating { get; private set => Set(ref field, value); }
     public string DeviceCode { get; private set => Set(ref field, value); } = "";
     public string DeviceUrl { get; private set => Set(ref field, value); } = "";
     public bool HasDeviceCode { get; private set => Set(ref field, value); }
     public bool IsExpanded { get; set => Set(ref field, value); }
-    public string ApiKeyDraft { get; set => Set(ref field, value); } = "";
 
     internal void Sync(DaemonState.ProviderInfo p, DaemonState s)
     {
@@ -457,10 +454,8 @@ public sealed class ProviderViewModel : Observable, IKeyed
             Brush = new SolidColorBrush(color);
             TileBrush = new SolidColorBrush(Color.FromArgb(0x40, color.R, color.G, color.B));
         }
-        IsJunie = p.Kind == "junie";
         Authenticating = p.Authenticating;
-        HasAction = !IsJunie;
-        ActionLabel = p.Authenticating ? "Cancel sign-in" : p.Kind is "grok" or "meta" ? "Sign in" : "Add account";
+        ActionLabel = p.Authenticating ? "Cancel sign-in" : p.Kind == "grok" ? "Sign in" : "Add account";
         DeviceCode = p.DeviceCode;
         HasDeviceCode = p.DeviceCode.Length > 0;
         if (DeviceUrl != p.DeviceUrl)
@@ -497,7 +492,6 @@ public sealed class ProviderViewModel : Observable, IKeyed
 
         var accounts = p.Accounts.Count switch
         {
-            0 when IsJunie => "Needs a JetBrains API key",
             0 => "No account connected",
             1 => "1 account",
             var n => $"{n} accounts",
@@ -509,7 +503,6 @@ public sealed class ProviderViewModel : Observable, IKeyed
     public async void Act() =>
         await _app.CallAsync(Authenticating ? "provider.cancelAuth" : "provider.connect", new { provider = Key });
 
-    public async void SaveKey() => await _app.CallAsync("junie.saveKey", new { apiKey = ApiKeyDraft });
     public void CopyCode() => _app.Copy(DeviceCode, "Sign-in code copied.");
     public void OpenSignIn() => AppViewModel.Open(DeviceUrl);
 }

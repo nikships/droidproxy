@@ -5,7 +5,7 @@ const rowA = [
   {
     tag: 'Auth',
     title: 'Sign in from Settings',
-    body: 'Claude, ChatGPT, Antigravity, Copilot, Grok, Kimi, and Muse sign in from Settings. Junie takes a JetBrains API key. Multiple accounts per lab, per-account disable, and automatic token refresh on every session.',
+    body: 'Claude, ChatGPT, Antigravity, Copilot, and Grok sign in from Settings. Multiple accounts per lab, per-account disable, and automatic token refresh on every session.',
   },
   {
     tag: 'Quota',

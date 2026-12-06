@@ -18,7 +18,7 @@ public class DaemonStateParseTests
         Assert.Equal("http://127.0.0.1:8317", s.ServerUrl);
         Assert.Equal("1.0.13", s.App.Version);
         Assert.True(s.FactoryInstalled);
-        Assert.Equal(["claude", "codex", "antigravity", "meta", "kimi", "junie", "grok"], s.Providers.Select(p => p.Id));
+        Assert.Equal(["claude", "codex", "antigravity", "grok"], s.Providers.Select(p => p.Id));
 
         var claude = s.Providers[0];
         Assert.Equal("Claude Code", claude.Name);
@@ -107,16 +107,20 @@ public class DaemonStateParseTests
     }
 
     [Fact]
-    public void DeviceCodesComeFromTheirProviderBlocks()
+    public void OlderSnapshotsHideRetiredProvidersAndUsage()
     {
         var s = DaemonState.Parse("""
-            {"providers":[{"id":"grok","authenticating":true},{"id":"meta","authenticating":true}],
+            {"providers":[{"id":"grok","authenticating":true},{"id":"meta","authenticating":true},
+                          {"id":"kimi"},{"id":"junie"},{"id":"hydrogen"}],
              "grok":{"userCode":"GROK-1","verificationUrl":"https://example.com/grok"},
-             "meta":{"deviceCode":"META-1","verificationUrl":"https://example.com/meta"}}
+             "meta":{"deviceCode":"META-1","verificationUrl":"https://example.com/meta"},
+             "usage":{"accounts":[{"provider":"meta"},{"provider":"kimi"},{"provider":"junie"},
+                                  {"provider":"grok"},{"provider":"hydrogen"}]}}
             """);
 
         Assert.Equal(("GROK-1", "https://example.com/grok"), (s.Providers[0].DeviceCode, s.Providers[0].DeviceUrl));
-        Assert.Equal(("META-1", "https://example.com/meta"), (s.Providers[1].DeviceCode, s.Providers[1].DeviceUrl));
+        Assert.Equal(["grok", "hydrogen"], s.Providers.Select(p => p.Id));
+        Assert.Equal(["grok", "hydrogen"], s.Usage.Select(u => u.Provider));
     }
 
     [Fact]
@@ -124,7 +128,7 @@ public class DaemonStateParseTests
     {
         var s = DaemonState.Parse("""
             {"app":null,"server":{"running":null,"proxyPort":null,"url":null},"paths":null,"factory":null,
-             "settings":{"secretKey":null,"beta":null},"grok":null,"meta":null,
+             "settings":{"secretKey":null,"beta":null},"grok":null,
              "providers":[null,{"id":"grok","name":null,"accounts":null,"models":[null]}],
              "usage":{"accounts":[null,{"id":"u","windows":[{"title":"5-hour","remainingPercent":null}],"resetCredits":null}]}}
             """);

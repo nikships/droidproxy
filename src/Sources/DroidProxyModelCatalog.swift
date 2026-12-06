@@ -3,12 +3,9 @@ import Foundation
 enum DroidProxyModelKind {
     case claudeAdaptive
     case codex
-    case kimi
     case antigravity
-    case junie
     case grok
     case copilot
-    case meta
     case mistral
 }
 
@@ -36,8 +33,7 @@ struct DroidProxyModelDefinition: Equatable {
     /// from. Explicit mapping avoids relying on Factory's name heuristics (which fail on
     /// aliased IDs like `ag-c55s-high`, mis-match `zai-glm-5-3` onto deprecated `glm-5`,
     /// or miss exact-match checks on dot/dash/prefix differences like `claude-fable-5-2`
-    /// -> `claude-fable-5.2` and `junie-gpt-6.1-sol` -> `gpt-6.1-sol`). Leave `nil` when
-    /// Factory has no built-in counterpart (Muse Wonder, Mistral Small, dynamic Copilot).
+    /// -> `claude-fable-5.2`). Leave `nil` when Factory has no built-in counterpart.
     let factoryBaseModelID: String?
 
     init(baseModel: String,
@@ -78,8 +74,6 @@ struct DroidProxyModelDefinition: Equatable {
             return "Antigravity: \(displayName)"
         case .copilot:
             return "GitHub Copilot: \(displayName)"
-        case .meta:
-            return "Meta: \(displayName)"
         default:
             return displayName
         }
@@ -127,31 +121,6 @@ enum DroidProxyModelCatalog {
     private static let claudeAdvancedLevels = [low, medium, high, xhigh, max]
     private static let codexLevels = [low, medium, high, xhigh]
     private static let gpt6Levels = [low, medium, high, xhigh, max]
-    // Every reasoning-effort level `api.meta.ai` accepts for Muse Wonder
-    // (verified live for both variants: `minimal` through `max` return 200;
-    // `none` and `ultra` return 400, so they are not advertised).
-    private static let museLevels = [minimal, low, medium, high, xhigh, max]
-
-    /// Muse Wonder 1.0 and its cheaper/faster "contributor" companion. Completions
-    /// go through CLIProxyAPI's `openai-compatibility` passthrough; Responses are
-    /// TLS-forwarded by ThinkingProxy to `https://api.meta.ai/v1` so encrypted
-    /// reasoning can persist across turns.
-    static func museModel(baseModel: String, idSlug: String, displayName: String) -> DroidProxyModelDefinition {
-        DroidProxyModelDefinition(
-            baseModel: baseModel,
-            idSlug: idSlug,
-            displayName: displayName,
-            maxOutputTokens: 256_000,
-            maxContextLimit: 1_048_576,
-            provider: "openai",
-            providerKey: "meta",
-            baseURL: "http://localhost:8317/v1",
-            kind: .meta,
-            levels: museLevels,
-            defaultLevelValue: "max"
-        )
-    }
-
     /// Mistral's reasoning levels differ per model and are taken from its docs, not
     /// live-verified here: confirm with `GET /v1/models` and a request per level
     /// before changing them. Limits are unknown, so the context limit is left unset.
@@ -456,94 +425,6 @@ enum DroidProxyModelCatalog {
                 maxOutputTokens: 64000,
                 factoryBaseModelID: "claude-opus-4-6"
             ),
-            // CLIProxyAPI recognizes these catalog IDs and removes the `kimi-`
-            // prefix, sending Kimi Code's native model ID upstream.
-            DroidProxyModelDefinition(
-                baseModel: "kimi-k3.1-pro",
-                idSlug: "kimi-k3.1-pro",
-                displayName: "Kimi K3.1 Pro",
-                maxOutputTokens: 65536,
-                provider: "openai",
-                providerKey: "kimi",
-                baseURL: "http://localhost:8317/v1",
-                kind: .kimi,
-                levels: [max],
-                defaultLevelValue: "max",
-                factoryBaseModelID: "kimi-k3.1-pro"
-            ),
-            DroidProxyModelDefinition(
-                baseModel: "kimi-k3.1-pro-highspeed",
-                idSlug: "kimi-k3.1-pro-highspeed",
-                displayName: "Kimi K3.1 Pro Highspeed",
-                maxOutputTokens: 65536,
-                provider: "openai",
-                providerKey: "kimi",
-                baseURL: "http://localhost:8317/v1",
-                kind: .kimi,
-                levels: [max],
-                defaultLevelValue: "max",
-                factoryBaseModelID: "kimi-k3.1-pro"
-            ),
-            DroidProxyModelDefinition(
-                baseModel: "kimi-k3",
-                idSlug: "kimi-k3",
-                displayName: "Kimi K3",
-                maxOutputTokens: 65536,
-                provider: "openai",
-                providerKey: "kimi",
-                baseURL: "http://localhost:8317/v1",
-                kind: .kimi,
-                levels: [max],
-                defaultLevelValue: "max",
-                factoryBaseModelID: "kimi-k3"
-            ),
-            DroidProxyModelDefinition(
-                baseModel: "kimi-k2.6",
-                idSlug: "kimi-k2.6",
-                displayName: "Kimi K2.6",
-                maxOutputTokens: 65536,
-                provider: "openai",
-                providerKey: "kimi",
-                baseURL: "http://localhost:8317/v1",
-                kind: .kimi,
-                levels: [high],
-                defaultLevelValue: "high",
-                factoryBaseModelID: "kimi-k2.6"
-            ),
-
-            // Junie (JetBrains AI) subscription models. Routed through the Junie
-            // executor in ThinkingProxy, which strips the `junie-` prefix and forwards
-            // to the JetBrains Grazie backend over TLS using the key in junie.json. The
-            // `junie-` prefix keeps these distinct from the OAuth Claude/Codex entries.
-            // Opus goes out as Anthropic Messages; Sol as OpenAI Responses.
-            DroidProxyModelDefinition(
-                baseModel: "junie-claude-opus-5-5",
-                idSlug: "junie-claude-opus-5-5",
-                displayName: "Junie Opus 5.5",
-                maxOutputTokens: 128000,
-                provider: "anthropic",
-                providerKey: "junie",
-                baseURL: "http://localhost:8317",
-                kind: .junie,
-                levels: claudeAdvancedLevels,
-                defaultLevelValue: "xhigh",
-                factoryBaseModelID: "claude-opus-5-5"
-            ),
-            DroidProxyModelDefinition(
-                baseModel: "junie-gpt-6.1-sol",
-                idSlug: "junie-gpt-6.1-sol",
-                displayName: "Junie Sol 6.1",
-                maxOutputTokens: 128000,
-                maxContextLimit: 272_000,
-                provider: "openai",
-                providerKey: "junie",
-                baseURL: "http://localhost:8317/v1",
-                kind: .junie,
-                levels: gpt6Levels,
-                defaultLevelValue: "xhigh",
-                factoryBaseModelID: "gpt-6.1-sol"
-            ),
-
             // Grok OAuth (SuperGrok / X Premium+) .
             // provider="openai" + /v1 → Responses API; ThinkingProxy attaches the bearer.
             // Both go to cli-chat-proxy (Grok Build billing); api.x.ai would bill as X API.
@@ -584,33 +465,7 @@ enum DroidProxyModelCatalog {
         // written into Factory's customModels configuration.
         list.append(contentsOf: CopilotModelPreferences.selectedModels.map(copilotModel))
 
-        // Expose Muse Wonder models only with an enabled, usable key so catalog
-        // eligibility matches backend configuration. Contributor Mode selects the
-        // contributor variant for each Wonder model. The catalog never includes both
-        // variants of the same model at once.
-        if MetaMuseCredentialStore.shared.hasUsableAPIKey {
-            if AppPreferences.metaContributorMode {
-                list.append(museModel(
-                    baseModel: "muse-wonder-1.0-contributor",
-                    idSlug: "muse-wonder-1.0-contributor",
-                    displayName: "Muse Wonder 1.0 Contributor"
-                ))
-                list.append(museModel(
-                    baseModel: "muse-wonder-full-1.0-contributor",
-                    idSlug: "muse-wonder-full-1.0-contributor",
-                    displayName: "Muse Wonder Full 1.0 Contributor"
-                ))
-            } else {
-                list.append(museModel(baseModel: "muse-wonder-1.0", idSlug: "muse-wonder-1.0", displayName: "Muse Wonder 1.0"))
-                list.append(museModel(
-                    baseModel: "muse-wonder-full-1.0",
-                    idSlug: "muse-wonder-full-1.0",
-                    displayName: "Muse Wonder Full 1.0"
-                ))
-            }
-        }
-
-        // Same eligibility rule as Meta: only with an enabled key, matching the backend config.
+        // Only expose Mistral models with an enabled key, matching the backend config.
         if MistralCredentialStore.shared.hasUsableAPIKey {
             list.append(contentsOf: mistralModels)
         }

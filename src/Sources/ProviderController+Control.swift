@@ -1,30 +1,5 @@
 import Foundation
 
-/// /models and /usage share the tracker's per-account cache and in-flight tasks.
-/// Meta is read without a probe, because a probe spends quota.
-enum ControlUsage {
-    static func usages(
-        codex: [AuthAccount],
-        claude: [AuthAccount],
-        grok: [AuthAccount],
-        meta: [AuthAccount],
-        antigravity: [AuthAccount] = [],
-        mistral: [AuthAccount] = [],
-        now: Date
-    ) async -> [OAuthAccountUsage] {
-        var usages = await OAuthUsageTracker.fetchUsage(
-            codex: codex,
-            claude: claude,
-            grok: grok,
-            meta: [],
-            antigravity: antigravity,
-            mistral: mistral
-        )
-        usages += meta.map(OAuthUsageTracker.storedMetaUsage(for:))
-        return usages
-    }
-}
-
 extension ProviderController: ControlBackend {
     private static let copilotAccountID = "github_token"
 
@@ -129,14 +104,12 @@ extension ProviderController: ControlBackend {
             guard enabled[type] ?? true else { return [] }
             return (accounts[type] ?? []).filter { !$0.isDisabled && !$0.isExpired }
         }
-        let usages = await ControlUsage.usages(
+        let usages = await OAuthUsageTracker.fetchUsage(
             codex: live(.codex),
             claude: live(.claude),
             grok: (enabled[.grok] ?? true) ? activeGrok : [],
-            meta: (enabled[.meta] ?? true) ? (accounts[.meta] ?? []).filter { !$0.isDisabled } : [],
             antigravity: live(.antigravity),
-            mistral: live(.mistral),
-            now: now
+            mistral: live(.mistral)
         )
 
         func judgeAccounts(_ type: ServiceType) -> [AvailabilityJudge.Account] {

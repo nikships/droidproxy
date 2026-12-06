@@ -8,7 +8,7 @@ const faqs = [
   },
   {
     q: 'Do I need API keys?',
-    a: 'Not for Claude, ChatGPT, Antigravity, Copilot, Grok, Kimi, or Muse — those use the lab’s own sign-in. Junie is a JetBrains API key you paste in Settings. Credentials stay on your Mac: most under ~/.cli-proxy-api, Copilot and Muse in their own local stores.',
+    a: 'Not for Claude, ChatGPT, Antigravity, Copilot, or Grok. Each uses its own sign-in. Credentials stay on your Mac: most under ~/.cli-proxy-api, with Copilot in its own local store.',
   },
   {
     q: 'Who picks reasoning effort?',
@@ -16,7 +16,7 @@ const faqs = [
   },
   {
     q: 'What happened to older model names?',
-    a: 'The catalog ships current flagships: Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5, GPT 6.2 Astra, 6.2 Sol, 6.1 Terra, and 6 Luna, Antigravity Gemini 3.8 Flash, Grok 4.7, Kimi K3 and K2.6, and Muse Wonder 1.0. Re-applying Factory models prunes sunset ids from ~/.factory/settings.json.',
+    a: 'The catalog ships current flagships: Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5, GPT 6.2 Astra, 6.2 Sol, 6.1 Terra, and 6 Luna, Antigravity Gemini 3.8 Flash, and Grok 4.7. Re-applying Factory models prunes sunset ids from ~/.factory/settings.json.',
   },
   {
     q: 'Is traffic leaving my machine encrypted?',

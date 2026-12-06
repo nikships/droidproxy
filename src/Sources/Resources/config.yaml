@@ -79,3 +79,19 @@ quota-exceeded:
 
 # No API keys needed for OAuth-based providers
 generative-language-api-key: []
+
+# Keep retired provider credentials on disk, but do not register their models.
+# ServerManager appends exclusions for any disabled providers to this final map.
+oauth-excluded-models:
+  kimi:
+    - "*"
+  kimi-ai:
+    - "*"
+  kimi.ai:
+    - "*"
+  kimi.com:
+    - "*"
+  meta:
+    - "*"
+  muse:
+    - "*"

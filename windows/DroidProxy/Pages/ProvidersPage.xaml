@@ -34,7 +34,7 @@
                                 </StackPanel>
                             </tk:SettingsExpander.Header>
                             <StackPanel Orientation="Horizontal" Spacing="12">
-                                <Button Content="{x:Bind ActionLabel, Mode=OneWay}" Visibility="{x:Bind HasAction, Mode=OneWay}" Click="{x:Bind Act}" />
+                                <Button Content="{x:Bind ActionLabel, Mode=OneWay}" Click="{x:Bind Act}" />
                                 <ToggleSwitch IsOn="{x:Bind Enabled.IsOn, Mode=TwoWay}" OnContent="" OffContent="" MinWidth="0"
                                               AutomationProperties.Name="{x:Bind Name, Mode=OneWay}" />
                             </StackPanel>
@@ -68,11 +68,6 @@
                                             </StackPanel>
                                         </InfoBar.Content>
                                     </InfoBar>
-                                    <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind IsJunie, Mode=OneWay}">
-                                        <PasswordBox Width="320" PlaceholderText="JetBrains Junie API key" Password="{x:Bind ApiKeyDraft, Mode=TwoWay}"
-                                                     AutomationProperties.Name="JetBrains Junie API key" />
-                                        <Button Content="Save key" Click="{x:Bind SaveKey}" />
-                                    </StackPanel>
                                     <StackPanel Spacing="8" Visibility="{x:Bind HasModels, Mode=OneWay}">
                                         <TextBlock Text="MODELS IN FACTORY" Style="{StaticResource CaptionTextBlockStyle}"
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" CharacterSpacing="40" />

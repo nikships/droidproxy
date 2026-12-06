@@ -33,9 +33,6 @@ enum ProviderUsageColors {
         .antigravity,  // Gemini
         .copilot,
         .grok,
-        .meta,         // Muse
-        .kimi,
-        .junie,
         .mistral,
     ]
 
@@ -67,24 +64,6 @@ enum ProviderUsageColors {
             ProviderBrandSwatch(red: 0xFF, green: 0xFF, blue: 0xFF),
             ProviderBrandSwatch(red: 0xD9, green: 0xD9, blue: 0xD9),
             ProviderBrandSwatch(red: 0xB3, green: 0xB3, blue: 0xB3),
-        ],
-        .meta: [
-            ProviderBrandSwatch(red: 0x08, green: 0x66, blue: 0xFF),
-            ProviderBrandSwatch(red: 0x6C, green: 0x3C, blue: 0xE0),
-            ProviderBrandSwatch(red: 0xE0, green: 0x3C, blue: 0x8A),
-        ],
-        // Kimi branding is monochrome black and white, like Grok's; the
-        // assignment keeps Grok's white (more popular) and gives Kimi the
-        // next gray so the two rings stay tellable apart.
-        .kimi: [
-            ProviderBrandSwatch(red: 0xFF, green: 0xFF, blue: 0xFF),
-            ProviderBrandSwatch(red: 0xCC, green: 0xCC, blue: 0xCC),
-            ProviderBrandSwatch(red: 0x99, green: 0x99, blue: 0x99),
-        ],
-        .junie: [
-            ProviderBrandSwatch(red: 0x48, green: 0xE0, blue: 0x54),
-            ProviderBrandSwatch(red: 0x1F, green: 0x8F, blue: 0x3A),
-            ProviderBrandSwatch(red: 0x08, green: 0x7C, blue: 0xFA),
         ],
         .mistral: [
             ProviderBrandSwatch(red: 0xFA, green: 0x52, blue: 0x0F),

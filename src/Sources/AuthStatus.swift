@@ -4,11 +4,8 @@ enum ServiceType: String, CaseIterable, Codable {
     case claude
     case codex
     case antigravity
-    case kimi
-    case junie
     case grok
     case copilot
-    case meta
     case mistral
 
     init?(authFileType: String) {
@@ -19,16 +16,10 @@ enum ServiceType: String, CaseIterable, Codable {
             self = .codex
         case "antigravity", "gemini", "gemini-cli":
             self = .antigravity
-        case "kimi":
-            self = .kimi
-        case "junie":
-            self = .junie
         case "grok-cli", "grok":
             self = .grok
         case "copilot", "github-copilot":
             self = .copilot
-        case "meta", "muse":
-            self = .meta
         case "mistral", "vibe":
             self = .mistral
         default:
@@ -41,11 +32,8 @@ enum ServiceType: String, CaseIterable, Codable {
         case .claude: return "Claude Code"
         case .codex: return "Codex"
         case .antigravity: return "Antigravity"
-        case .kimi: return "Kimi"
-        case .junie: return "Junie"
         case .grok: return "Grok"
         case .copilot: return "GitHub Copilot"
-        case .meta: return "Meta Muse"
         case .mistral: return "Mistral"
         }
     }
@@ -142,7 +130,6 @@ class AuthManager: ObservableObject {
         ClaudeAuthSeatFiles.migrateCanonicalFiles(in: AuthPaths.authDirectory)
         var accounts = scanAccounts()
         let publish = {
-            accounts[.meta]?.accounts = MetaMuseCredentialStore.shared.authAccounts
             accounts[.mistral]?.accounts = MistralCredentialStore.shared.authAccounts
             self.serviceAccounts = accounts
         }
@@ -153,12 +140,9 @@ class AuthManager: ObservableObject {
         }
     }
 
-    /// Synchronously reads every account (including Meta) from disk without
-    /// touching published state, for callers that have no view model, such as
-    /// ThinkingProxy's usage endpoint.
+    /// Reads all accounts from disk without changing published state.
     func loadAccountsSnapshot() -> [ServiceType: [AuthAccount]] {
         var accounts = scanAccounts().mapValues(\.accounts)
-        accounts[.meta] = MetaMuseCredentialStore.shared.authAccounts
         accounts[.mistral] = MistralCredentialStore.shared.authAccounts
         return accounts
     }
@@ -178,7 +162,7 @@ class AuthManager: ObservableObject {
         for file in files where file.pathExtension == "json" {
             NSLog("[AuthStatus] Checking file: %@", file.lastPathComponent)
             guard let account = parseAccount(from: file) else { continue }
-            if account.type == .meta || account.type == .mistral { continue }
+            if account.type == .mistral { continue }
             newAccounts[account.type]?.accounts.append(account)
             NSLog("[AuthStatus] Found %@ auth: %@", account.type.displayName, account.displayName)
         }
@@ -188,11 +172,6 @@ class AuthManager: ObservableObject {
 
     /// Toggle the disabled state of a specific account's auth file
     func toggleAccountDisabled(_ account: AuthAccount) -> Bool {
-        if account.type == .meta {
-            let updated = MetaMuseCredentialStore.shared.toggleDisabled(id: account.id)
-            if updated { checkAuthStatus() }
-            return updated
-        }
         if account.type == .mistral {
             let updated = MistralCredentialStore.shared.toggleDisabled(id: account.id)
             if updated { checkAuthStatus() }
@@ -226,11 +205,6 @@ class AuthManager: ObservableObject {
 
     /// Delete a specific account's auth file
     func deleteAccount(_ account: AuthAccount) -> Bool {
-        if account.type == .meta {
-            let removed = MetaMuseCredentialStore.shared.remove(id: account.id)
-            if removed { checkAuthStatus() }
-            return removed
-        }
         if account.type == .mistral {
             let removed = MistralCredentialStore.shared.remove(id: account.id)
             if removed { checkAuthStatus() }
