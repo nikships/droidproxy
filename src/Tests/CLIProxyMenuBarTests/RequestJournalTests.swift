@@ -561,9 +561,12 @@ final class RequestJournalTests: XCTestCase {
     }
 
     private func journalLines(_ journal: URL) throws -> Int {
-        let file = journal.appendingPathComponent("requests-2026-11.jsonl")
-        guard FileManager.default.fileExists(atPath: file.path) else { return 0 }
-        return try String(contentsOf: file).split(separator: "\n").count
+        guard FileManager.default.fileExists(atPath: journal.path) else { return 0 }
+        let files = try FileManager.default.contentsOfDirectory(at: journal, includingPropertiesForKeys: nil)
+        return try files.filter { $0.lastPathComponent.hasPrefix("requests-") && $0.pathExtension == "jsonl" }
+            .reduce(0) { count, file in
+                count + (try String(contentsOf: file, encoding: .utf8)).split(separator: "\n").count
+            }
     }
 
     func testEnqueueAndDropAccountingNeverWaitForWriterState() throws {
@@ -637,24 +640,42 @@ final class RequestJournalTests: XCTestCase {
         logged.unlock()
     }
 
-    func testFlushDeadlineDropsRecordsWaitingForTheirParseOrSeatWork() throws {
+    func testFlushDeadlineDropsARecordWaitingForItsRequestParse() throws {
         let journal = directory.appendingPathComponent("journal")
         let writer = JournalWriter(directory: journal, log: { _ in })
-        let body = #"{"model":"claude-fixture","values":["# + String(repeating: "1,", count: 4_000_000) + "1]}"
-        ResponseObservation(request: journalRequest("/v1/messages", body: body), emit: writer.enqueue).finish(.backendUnreachable)
-        let release = DispatchSemaphore(value: 0)
+        let parked = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        ResponseObservation.parsing.async(flags: .barrier) {
+            parked.signal()
+            release.wait()
+        }
+        XCTAssertEqual(parked.wait(timeout: .now() + 3), .success)
+        ResponseObservation(request: journalRequest("/v1/messages"), emit: writer.enqueue).finish(.backendUnreachable)
+        try assertFlushDropsBlockedRecord(writer, journal: journal, release: release)
+    }
+
+    func testFlushDeadlineDropsARecordWaitingForItsSeatBinding() throws {
+        let journal = directory.appendingPathComponent("journal")
+        let writer = JournalWriter(directory: journal, log: { _ in })
+        let parked = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
         let seated = ResponseObservation(request: journalRequest("/v1/messages"), bindSeat: { _ in
-            _ = release.wait(timeout: .now() + 3)
+            parked.signal()
+            release.wait()
             return nil
         }, emit: writer.enqueue)
         deliver(seated, Data("HTTP/1.1 200 OK\r\nX-CPA-TRACE-ID: 20261111100000-0123456789abcdef-019a7140-0000-7000-8000-000000000001\r\nContent-Length: 0\r\n\r\n".utf8))
+        XCTAssertEqual(parked.wait(timeout: .now() + 3), .success)
+        try assertFlushDropsBlockedRecord(writer, journal: journal, release: release)
+    }
+
+    private func assertFlushDropsBlockedRecord(_ writer: JournalWriter, journal: URL, release: DispatchSemaphore,
+                                               file: StaticString = #filePath, line: UInt = #line) throws {
         writer.flush(timeout: 0.05)
-        XCTAssertEqual(writer.counters.drops, 2)
+        XCTAssertEqual(writer.counters.drops, 1, file: file, line: line)
         release.signal()
-        writer.flush(timeout: 30)
-        XCTAssertEqual(writer.counters.drops, 2)
-        XCTAssertEqual(writer.counters.errors, 0)
-        XCTAssertEqual(try journalLines(journal), 0)
+        writer.flush(timeout: 5)
+        XCTAssertEqual(writer.counters.drops, 1, file: file, line: line)
+        XCTAssertEqual(writer.counters.errors, 0, file: file, line: line)
+        XCTAssertEqual(try journalLines(journal), 0, file: file, line: line)
     }
 
     /// Bytes of live malloc allocations. Unlike resident size, it drops as soon as a buffer is freed, whatever the
