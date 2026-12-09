@@ -1,8 +1,8 @@
 import AppKit
 import Foundation
 
-/// Installs, runs, updates and removes the optional Oh My CPA console, and
-/// signs the browser in when the dashboard opens. See `OhMyCPA` for the pure
+/// Installs, runs, updates and removes the optional dashboard engine, and manages
+/// its server-side session. See `OhMyCPA` for the pure
 /// parts and file layout.
 @MainActor
 final class OhMyCPAManager: ObservableObject {
@@ -26,18 +26,20 @@ final class OhMyCPAManager: ObservableObject {
     @Published private(set) var phase: Phase
     @Published private(set) var installedVersion: String?
     @Published private(set) var latestVersion: String?
-    @Published private(set) var droidConnected = false
-    @Published private(set) var droidAvailable = false
 
     let paths: OhMyCPA.Paths
     /// Restarts CLIProxyAPI when its launch key differs from the console's.
     var applyBackendKey: () async -> Bool = { true }
-    /// ThinkingProxy's port while it accepts connections, for the sign-in hand-off.
+    var backendRunning: () -> Bool = { true }
+    var installationChanged: () -> Void = {}
     var proxyPort: () -> UInt16? = { nil }
 
     private var process: Process?
-    private var stopping = false
-    private var session: (cookie: HTTPCookie, fetched: Date)?
+    private var startTask: Task<Bool, Never>?
+    private var session: (grant: APISession, expires: Date)?
+    private var login: (id: UUID, task: Task<(APISession, Date)?, Never>)?
+    private var runningSettings: OhMyCPA.Settings?
+    private var ready = false
     private var lastUpdateCheck: Date?
     private var busy = false
 
@@ -48,11 +50,10 @@ final class OhMyCPAManager: ObservableObject {
         self.paths = paths
         phase = paths.isInstalled ? .stopped : .notInstalled
         installedVersion = paths.installedVersion
-        refreshDroidState()
     }
 
     var isInstalled: Bool { paths.isInstalled }
-    var settings: OhMyCPA.Settings? { paths.readEnvironment() }
+    var isRunning: Bool { ready && process?.isRunning == true }
 
     var updateAvailable: Bool {
         guard let latestVersion, let installedVersion else { return false }
@@ -60,6 +61,7 @@ final class OhMyCPAManager: ObservableObject {
     }
 
     var isBusy: Bool {
+        if busy { return true }
         switch phase {
         case .installing, .starting: return true
         default: return false
@@ -68,63 +70,63 @@ final class OhMyCPAManager: ObservableObject {
 
     // MARK: Dashboard
 
-    enum OpenResult: Equatable {
-        case signedIn
-        /// The browser opened the sign-in page and the key is on the clipboard.
-        case keyCopied
-        case failed(String)
+    var dashboardURL: URL? {
+        proxyPort().flatMap { URL(string: "http://127.0.0.1:\($0)\(DashboardAPI.prefix)/") }
     }
 
-    /// Starts the console if needed, then opens it in the browser already
-    /// signed in.
     @discardableResult
-    func openDashboard() async -> OpenResult {
-        guard isInstalled else { return .failed("Oh My CPA isn't installed.") }
-        guard await start() else {
-            if case .failed(let reason) = phase { return .failed(reason) }
-            return .failed("Oh My CPA didn't start.")
-        }
-        guard let settings else { return .failed("Oh My CPA's settings file is missing.") }
+    func openDashboard(console: Bool = false) async -> Bool {
+        guard await start() else { return false }
         checkForUpdateInBackground()
-
-        if let cookie = await sessionCookie(settings: settings),
-           let port = proxyPort(),
-           let ticket = OhMyCPAHandoff.shared.issue(
-               cookie: OhMyCPAHandoff.setCookieValue(from: cookie),
-               location: settings.dashboardURL
-           ),
-           let url = URL(string: "http://127.0.0.1:\(port)\(OhMyCPAHandoff.path)?ticket=\(ticket)") {
-            NSWorkspace.shared.open(url)
-            return .signedIn
+        guard let dashboardURL else {
+            phase = .failed("Start the DroidProxy server to open the dashboard.")
+            return false
         }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(settings.managementKey, forType: .string)
-        NSWorkspace.shared.open(settings.dashboardURL)
-        return .keyCopied
+        let url = console ? dashboardURL.appendingPathComponent("console") : dashboardURL
+        guard NSWorkspace.shared.open(url) else {
+            phase = .failed("Couldn't open the dashboard in your default browser.")
+            return false
+        }
+        return true
     }
 
-    func copySignInKey() -> Bool {
-        guard let key = settings?.managementKey else { return false }
-        NSPasteboard.general.clearContents()
-        return NSPasteboard.general.setString(key, forType: .string)
+    struct APISession: Equatable {
+        let port: Int
+        let cookie: String
     }
 
-    private func sessionCookie(settings: OhMyCPA.Settings) async -> HTTPCookie? {
-        if let session, let expires = session.cookie.expiresDate,
-           expires.timeIntervalSinceNow > 24 * 3600 {
-            return session.cookie
+    func apiSession(rejected: APISession? = nil) async -> APISession? {
+        guard isRunning, let settings = runningSettings else { return nil }
+        if let session, session.expires > Date(), session.grant != rejected { return session.grant }
+        session = nil
+        let active: (id: UUID, task: Task<(APISession, Date)?, Never>)
+        if let login {
+            active = login
+        } else {
+            active = (UUID(), Task { await Self.signIn(settings) })
+            login = active
         }
+        let result = await active.task.value
+        guard isRunning, runningSettings == settings else { return nil }
+        if login?.id == active.id {
+            login = nil
+            if let (grant, expires) = result { session = (grant, expires) }
+        }
+        return session?.grant
+    }
+
+    private static func signIn(_ settings: OhMyCPA.Settings) async -> (APISession, Date)? {
         var request = URLRequest(url: settings.loginURL, timeoutInterval: 10)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: ["password": settings.managementKey, "remember": true])
+        request.httpBody = ControlAPI.encode(["password": settings.managementKey, "remember": true])
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieAcceptPolicy = .never
-        let urlSession = URLSession(configuration: config)
-        defer { urlSession.finishTasksAndInvalidate() }
+        let client = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+        defer { client.invalidateAndCancel() }
         do {
-            let (_, response) = try await urlSession.data(for: request)
+            let (_, response) = try await client.data(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
                 NSLog("[OhMyCPA] Sign-in returned HTTP %d", (response as? HTTPURLResponse)?.statusCode ?? -1)
                 return nil
@@ -132,13 +134,20 @@ final class OhMyCPAManager: ObservableObject {
             let fields = http.allHeaderFields.reduce(into: [String: String]()) { result, pair in
                 if let key = pair.key as? String, let value = pair.value as? String { result[key] = value }
             }
-            let cookie = HTTPCookie.cookies(withResponseHeaderFields: fields, for: settings.loginURL)
-                .first { $0.name == "omc_session" }
-            if let cookie { session = (cookie, Date()) }
-            return cookie
+            guard let cookie = HTTPCookie.cookies(withResponseHeaderFields: fields, for: settings.loginURL)
+                .first(where: { $0.name == "omc_session" && DashboardAPI.validCookie($0.value) }) else { return nil }
+            return (APISession(port: settings.port, cookie: cookie.value),
+                    cookie.expiresDate ?? Date().addingTimeInterval(300))
         } catch {
             NSLog("[OhMyCPA] Sign-in failed: %@", error.localizedDescription)
             return nil
+        }
+    }
+
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
         }
     }
 
@@ -147,15 +156,19 @@ final class OhMyCPAManager: ObservableObject {
     /// Downloads and verifies the latest release, writes the settings on first
     /// install (an update keeps both keys and the data), points CLIProxyAPI at
     /// the console's key, and starts it.
-    func install(connectDroid: Bool) async -> Bool {
-        guard !busy else { return false }
+    func install() async -> Bool {
+        guard !isBusy else { return false }
+        guard backendRunning() else {
+            phase = .failed("Start the DroidProxy server before installing Oh My CPA.")
+            return false
+        }
         busy = true
         defer { busy = false }
-        let wasRunning = process?.isRunning == true
         do {
             phase = .installing(.checking)
             let release = try await fetchLatestRelease()
             latestVersion = release.version
+            lastUpdateCheck = Date()
 
             phase = .installing(.downloading(fraction: 0))
             let workDir = FileManager.default.temporaryDirectory
@@ -171,29 +184,34 @@ final class OhMyCPAManager: ObservableObject {
             }
 
             phase = .installing(.verifying)
-            let (sumsData, _) = try await URLSession.shared.data(for: Self.githubRequest(release.checksumsURL))
-            guard let expected = OhMyCPA.checksum(for: release.assetName, in: String(decoding: sumsData, as: UTF8.self)) else {
-                throw InstallError("The release's checksums.txt has no entry for \(release.assetName).")
+            let (sumsData, sumsResponse) = try await URLSession.shared.data(for: Self.githubRequest(release.checksumsURL))
+            guard (sumsResponse as? HTTPURLResponse)?.statusCode == 200 else {
+                throw InstallError("Couldn't download the release's checksums.txt.")
             }
-            let actual = try OhMyCPA.sha256Hex(of: archive)
-            guard actual == expected, release.digest == nil || release.digest == actual else {
-                throw InstallError("The download doesn't match its published SHA-256. Nothing was installed.")
-            }
-            let extracted = try Self.extractBinary(archive: archive, into: workDir)
+            let extracted = try await Task.detached(priority: .userInitiated) {
+                guard let expected = OhMyCPA.checksum(for: release.assetName, in: String(decoding: sumsData, as: UTF8.self)) else {
+                    throw InstallError("The release's checksums.txt has no entry for \(release.assetName).")
+                }
+                let actual = try OhMyCPA.sha256Hex(of: archive)
+                guard actual == expected, release.digest == nil || release.digest == actual else {
+                    throw InstallError("The download doesn't match its published SHA-256. Nothing was installed.")
+                }
+                return try Self.extractBinary(archive: archive, into: workDir)
+            }.value
 
-            if wasRunning { stopNow() }
+            let wasInstalled = isInstalled
+            stopNow()
             try placeFiles(binary: extracted, version: release.version)
             installedVersion = release.version
+            installationChanged()
 
-            phase = .installing(.restartingBackend)
+            if !wasInstalled { phase = .installing(.restartingBackend) }
             if !(await applyBackendKey()) {
                 throw InstallError("DroidProxy's backend didn't restart. Start the server, then open Oh My CPA again.")
             }
 
             phase = .installing(.starting)
-            guard await start() else { return false }
-            if connectDroid, droidAvailable { _ = await self.connectDroid() }
-            return true
+            return await ensureStarted()
         } catch {
             NSLog("[OhMyCPA] Install failed: %@", error.localizedDescription)
             phase = .failed((error as? InstallError)?.message ?? error.localizedDescription)
@@ -208,23 +226,29 @@ final class OhMyCPAManager: ObservableObject {
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: paths.root.path)
         try fm.createDirectory(at: paths.data, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
 
-        if fm.fileExists(atPath: paths.binary.path) { try fm.removeItem(at: paths.binary) }
-        try fm.moveItem(at: binary, to: paths.binary)
-        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: paths.binary.path)
-        removexattr(paths.binary.path, "com.apple.quarantine", 0)
-
-        let existing = try? String(contentsOf: paths.env, encoding: .utf8)
-        let settings: OhMyCPA.Settings
-        if let existing, let current = OhMyCPA.Settings(env: OhMyCPA.parseEnv(existing)) {
-            settings = current
+        if fm.fileExists(atPath: paths.env.path) {
+            guard paths.readEnvironment() != nil else {
+                throw InstallError("Oh My CPA's .env is unreadable or missing required values. It was left unchanged.")
+            }
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: paths.env.path)
         } else {
-            guard let master = OhMyCPA.randomHex(), let management = OhMyCPA.randomHex(),
-                  let port = OhMyCPA.firstFreePort() else {
+            guard let master = OhMyCPA.randomHex(), let management = OhMyCPA.randomHex() else {
+                throw InstallError("Couldn't generate Oh My CPA's local keys.")
+            }
+            guard let port = OhMyCPA.firstFreePort() else {
                 throw InstallError("No free local port between 8320 and 8339 for Oh My CPA.")
             }
-            settings = OhMyCPA.Settings(port: port, masterKey: master, managementKey: management)
+            try writeEnv(OhMyCPA.renderEnv(.init(port: port, masterKey: master, managementKey: management)))
         }
-        try writeEnv(OhMyCPA.renderEnv(settings, existing: existing))
+
+        let staged = paths.root.appendingPathComponent(".oh-my-cpa-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: staged) }
+        try fm.copyItem(at: binary, to: staged)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: staged.path)
+        removexattr(staged.path, "com.apple.quarantine", 0)
+        guard rename(staged.path, paths.binary.path) == 0 else {
+            throw POSIXError(.init(rawValue: errno) ?? .EIO)
+        }
         try version.write(to: paths.version, atomically: true, encoding: .utf8)
     }
 
@@ -233,7 +257,7 @@ final class OhMyCPAManager: ObservableObject {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: paths.env.path)
     }
 
-    private static func extractBinary(archive: URL, into directory: URL) throws -> URL {
+    private nonisolated static func extractBinary(archive: URL, into directory: URL) throws -> URL {
         let output = directory.appendingPathComponent("extract", isDirectory: true)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let tar = Process()
@@ -244,7 +268,9 @@ final class OhMyCPAManager: ObservableObject {
         try tar.run()
         tar.waitUntilExit()
         let binary = output.appendingPathComponent("oh-my-cpa")
-        guard tar.terminationStatus == 0, FileManager.default.isExecutableFile(atPath: binary.path) else {
+        let values = try? binary.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard tar.terminationStatus == 0, values?.isRegularFile == true, values?.isSymbolicLink != true,
+              FileManager.default.isExecutableFile(atPath: binary.path) else {
             throw InstallError("The release archive didn't contain the oh-my-cpa program.")
         }
         return binary
@@ -270,6 +296,7 @@ final class OhMyCPAManager: ObservableObject {
     }
 
     func checkForUpdateInBackground() {
+        guard isInstalled else { return }
         if let lastUpdateCheck, Date().timeIntervalSince(lastUpdateCheck) < Self.updateCheckInterval { return }
         lastUpdateCheck = Date()
         Task {
@@ -280,55 +307,74 @@ final class OhMyCPAManager: ObservableObject {
     // MARK: Process
 
     func startIfInstalled() {
-        guard isInstalled, process == nil, !busy else { return }
+        guard isInstalled, process == nil, !isBusy, backendRunning() else { return }
+        checkForUpdateInBackground()
         Task { _ = await start() }
     }
 
     /// Starts the console (or confirms it is up) and waits until it answers
     /// its health check.
     func start() async -> Bool {
+        guard !busy else { return false }
+        return await ensureStarted()
+    }
+
+    private func ensureStarted() async -> Bool {
         guard isInstalled else { phase = .notInstalled; return false }
-        if let process, process.isRunning, phase == .running { return true }
-        guard var settings else {
-            phase = .failed("Oh My CPA's settings file (~/.droidproxy/oh-my-cpa/.env) is unreadable. Reinstall to recreate it.")
+        guard backendRunning() else {
+            phase = .failed("Start the DroidProxy server to open the dashboard.")
+            return false
+        }
+        if isRunning { return true }
+        if let startTask { return await startTask.value }
+        guard var settings = paths.readEnvironment() else {
+            phase = .failed("Oh My CPA's settings file (~/.droidproxy/oh-my-cpa/.env) is unreadable.")
             return false
         }
         if process?.isRunning != true {
             Self.killOrphans(of: paths.binary.path)
-            if !OhMyCPA.isPortFree(settings.port) {
-                guard let port = OhMyCPA.firstFreePort() else {
-                    phase = .failed("Every port from 8320 to 8339 is taken, so Oh My CPA can't start.")
-                    return false
-                }
+            guard let port = OhMyCPA.firstFreePort(preferring: settings.port) else {
+                phase = .failed("Every port from 8320 to 8339 is taken, so Oh My CPA can't start.")
+                return false
+            }
+            if port != settings.port {
                 NSLog("[OhMyCPA] Port %d is taken; moving to %d", settings.port, port)
                 settings.port = port
                 do {
-                    try writeEnv(OhMyCPA.renderEnv(settings, existing: try? String(contentsOf: paths.env, encoding: .utf8)))
+                    let existing = try String(contentsOf: paths.env, encoding: .utf8)
+                    try writeEnv(OhMyCPA.setListenPort(port, in: existing))
                 } catch {
                     phase = .failed("Couldn't update Oh My CPA's port: \(error.localizedDescription)")
                     return false
                 }
-                if droidConnected { _ = await connectDroid() }
             }
             phase = .starting
             do {
-                try launch()
+                try launch(settings)
             } catch {
                 phase = .failed("Oh My CPA didn't launch: \(error.localizedDescription)")
                 return false
             }
-        } else {
-            phase = .starting
         }
+        guard let process else { return false }
+        let task = Task { await waitForHealth(process: process, settings: settings) }
+        startTask = task
+        let ready = await task.value
+        if self.process === process { startTask = nil }
+        return ready
+    }
 
+    private func waitForHealth(process: Process, settings: OhMyCPA.Settings) async -> Bool {
         let deadline = Date().addingTimeInterval(Self.healthTimeout)
-        while Date() < deadline {
-            guard process?.isRunning == true else {
+        while !Task.isCancelled, self.process === process, Date() < deadline {
+            guard process.isRunning else {
                 if case .failed = phase { return false }
                 phase = .failed(exitReason())
                 return false
             }
             if let health = await Self.health(settings.healthURL), health.status == "ok" || health.status == "degraded" {
+                guard self.process === process, process.isRunning, !Task.isCancelled else { return false }
+                ready = true
                 phase = .running
                 if let version = health.version.map(OhMyCPA.normalizedVersion), version != installedVersion {
                     installedVersion = version
@@ -337,19 +383,23 @@ final class OhMyCPAManager: ObservableObject {
             }
             try? await Task.sleep(nanoseconds: 300_000_000)
         }
-        phase = .failed("Oh My CPA didn't answer within \(Int(Self.healthTimeout)) seconds. Its log is ~/.droidproxy/oh-my-cpa/oh-my-cpa.log.")
+        guard self.process === process, !Task.isCancelled else { return false }
         stopNow()
+        phase = .failed("Oh My CPA didn't answer within \(Int(Self.healthTimeout)) seconds. Its log is ~/.droidproxy/oh-my-cpa/oh-my-cpa.log.")
         return false
     }
 
-    private func launch() throws {
-        FileManager.default.createFile(atPath: paths.log.path, contents: nil, attributes: [.posixPermissions: 0o600])
+    private func launch(_ settings: OhMyCPA.Settings) throws {
+        guard FileManager.default.createFile(atPath: paths.log.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+            throw InstallError("Couldn't create Oh My CPA's log.")
+        }
         let log = try FileHandle(forWritingTo: paths.log)
         let proc = Process()
         proc.executableURL = paths.binary
         proc.currentDirectoryURL = paths.root
-        var environment = ProcessInfo.processInfo.environment
+        var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("OMCPA_") && $0.key != "TZ" }
         environment["OMCPA_ENV_FILE"] = paths.env.path
+        environment["OMCPA_LISTEN_ADDR"] = "127.0.0.1:\(settings.port)"
         proc.environment = environment
         proc.standardOutput = log
         proc.standardError = log
@@ -359,18 +409,16 @@ final class OhMyCPAManager: ObservableObject {
             Task { @MainActor in
                 guard let self, self.process === finished else { return }
                 self.process = nil
-                if self.stopping {
-                    self.stopping = false
-                    if self.isInstalled, case .running = self.phase { self.phase = .stopped }
-                    return
-                }
+                self.clearSession()
+                self.startTask?.cancel()
+                self.startTask = nil
                 NSLog("[OhMyCPA] Exited with status %d", status)
                 self.phase = .failed(self.exitReason())
             }
         }
-        stopping = false
         try proc.run()
         process = proc
+        runningSettings = settings
         NSLog("[OhMyCPA] Started (PID %d)", proc.processIdentifier)
     }
 
@@ -389,18 +437,31 @@ final class OhMyCPAManager: ObservableObject {
 
     /// Stops the console and waits for it (SQLite closes cleanly on SIGTERM).
     func stopNow() {
+        startTask?.cancel()
+        startTask = nil
+        clearSession()
+        defer {
+            self.process = nil
+            if !busy { phase = isInstalled ? .stopped : .notInstalled }
+        }
         guard let process, process.isRunning else { self.process = nil; return }
-        stopping = true
         process.terminate()
         let deadline = Date().addingTimeInterval(3)
         while process.isRunning && Date() < deadline { usleep(50_000) }
         if process.isRunning { kill(process.processIdentifier, SIGKILL) }
         process.waitUntilExit()
-        self.process = nil
-        if isInstalled { phase = .stopped }
+    }
+
+    private func clearSession() {
+        ready = false
+        login?.task.cancel()
+        login = nil
+        session = nil
+        runningSettings = nil
     }
 
     func restart() async {
+        guard !isBusy else { return }
         stopNow()
         _ = await start()
     }
@@ -434,56 +495,30 @@ final class OhMyCPAManager: ObservableObject {
     // MARK: Uninstall
 
     func uninstall() async {
+        guard !isBusy else { return }
+        busy = true
+        defer { busy = false }
         stopNow()
-        if droidConnected { _ = await disconnectDroid() }
+        Self.killOrphans(of: paths.binary.path)
         do {
             try FileManager.default.removeItem(at: paths.root)
         } catch {
-            NSLog("[OhMyCPA] Uninstall couldn't remove %@: %@", paths.root.path, error.localizedDescription)
+            phase = .failed("Couldn't remove Oh My CPA: \(error.localizedDescription)")
+            installationChanged()
+            return
         }
-        session = nil
         installedVersion = nil
-        phase = .notInstalled
-        // CLIProxyAPI keeps the old key until its next start; nothing else knows it.
-    }
-
-    // MARK: Droid MCP
-
-    func refreshDroidState() {
-        droidAvailable = OhMyCPA.droidExecutable() != nil
-        let registered = OhMyCPA.droidMCPURL(configData: try? Data(contentsOf: OhMyCPA.droidMCPConfig))
-        droidConnected = registered != nil && registered == settings?.mcpURL
-    }
-
-    /// Registers the console's MCP endpoint with Droid (`droid mcp add`), so
-    /// any Droid session can ask about requests, spend and quota.
-    func connectDroid() async -> Bool {
-        guard let droid = OhMyCPA.droidExecutable(), let settings else { return false }
-        _ = await Self.run(droid, ["mcp", "remove", OhMyCPA.droidServerName])
-        let ok = await Self.run(droid, OhMyCPA.droidAddArguments(settings: settings))
-        refreshDroidState()
-        return ok && droidConnected
-    }
-
-    func disconnectDroid() async -> Bool {
-        guard let droid = OhMyCPA.droidExecutable() else { return false }
-        let ok = await Self.run(droid, ["mcp", "remove", OhMyCPA.droidServerName])
-        refreshDroidState()
-        return ok
-    }
-
-    private nonisolated static func run(_ executable: URL, _ arguments: [String]) async -> Bool {
-        await withCheckedContinuation { continuation in
-            let proc = Process()
-            proc.executableURL = executable
-            proc.arguments = arguments
-            proc.standardInput = FileHandle.nullDevice
-            proc.standardOutput = FileHandle.nullDevice
-            proc.standardError = FileHandle.nullDevice
-            proc.terminationHandler = { continuation.resume(returning: $0.terminationStatus == 0) }
-            do { try proc.run() } catch { continuation.resume(returning: false) }
+        latestVersion = nil
+        lastUpdateCheck = nil
+        installationChanged()
+        phase = .installing(.restartingBackend)
+        guard await applyBackendKey() else {
+            phase = .failed("Oh My CPA was removed, but DroidProxy's backend didn't restart.")
+            return
         }
+        phase = .notInstalled
     }
+
 }
 
 private struct InstallError: LocalizedError {

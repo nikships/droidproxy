@@ -52,6 +52,7 @@ DroidProxy is a macOS menu bar app (`LSUIElement`) with:
 1. `ThinkingProxy` on `localhost:8317`, the user-facing TCP proxy.
 2. Bundled `CLIProxyAPI` on `127.0.0.1:8318`, managed as a child process by `ServerManager`.
 3. A separate localhost-only Copilot API gateway on `127.0.0.1:8319`, managed by `CopilotGatewayManager`.
+4. Optional Oh My CPA on `127.0.0.1:8320…8339`, managed by `OhMyCPAManager`. It drains CLIProxyAPI's usage queue into local SQLite for DroidProxy's usage dashboard. Requests sent straight to Grok or Copilot do not enter this queue.
 
 Typical request flow:
 
@@ -77,6 +78,7 @@ What it still does today:
 - **Mistral `reasoning_content` filter** (in the backend, not ThinkingProxy): Droid sends Mistral models as Responses. When reasoning is on, CLIProxyAPI's Responses-to-Chat translation adds `reasoning_content` to every assistant tool-call message (`"[reasoning unavailable]"` without real text), and Mistral rejects it with 422 `extra_forbidden`. `ServerManager` writes a `payload.filter` rule for the Mistral models (`MistralCredentialStore.payloadFilterConfig`) that strips `messages.#(reasoning_content)#.reasoning_content` from the final upstream body, for both Responses and Chat Completions clients. A plain `messages.#.reasoning_content` path deletes nothing. DroidProxy is the only writer of the top-level `payload:` key.
 - **Usage endpoint**: `GET /droidproxy/usage[?provider=codex|claude|grok|antigravity|mistral&account=<id|email>]` on `:8317` is answered locally by `UsageEndpoint` (never forwarded) with live quota windows as JSON (`remaining_percent`, `resets_at`, `resets_in_seconds` per window). Clicking a gauge in OAuth Quota Usage copies a `curl` for that account so an agent can poll its own quota and stop before it runs out (Droid gives up retrying failed requests after ~30s). No auth or loopback restriction, by design.
 - **Control API**: `/droidproxy/control/` on `:8317` is answered locally by `ControlAPI` (never forwarded). See "Control API" below.
+- **Usage dashboard**: `/droidproxy/dashboard/` on `:8317` is handled locally; see "Usage dashboard" below.
 - **Per-request reasoning log** to `/tmp/droidproxy-debug.log`: each `POST` emits a `REQUEST REASONING:` line that extracts just `reasoning` / `reasoning_effort` / `thinking` / `output_config` / `service_tier` / `generationConfig` from the parsed body so the actual values Droid is sending are visible without dumping the whole prompt. Example: `REQUEST REASONING: model=gpt-6.1-sol reasoning={"effort":"high","summary":"auto"}`.
 - Preserves JSON key order by editing the raw JSON string instead of re-serializing (critical for Anthropic's prompt cache). The remaining helpers (`injectJSONField`, `findTopLevelFieldLocation`, etc.) exist for `processOpenAIFastMode`.
 
@@ -111,6 +113,21 @@ Version 1 of the API Droid Office uses to drive DroidProxy (its contract is `doc
 - **Availability** (`AvailabilityJudge`): `disabled` when the provider is off; `signed-out` with no account that isn't expired or disabled (Grok: the active credential only). An account is expired only when its file's `expired` time (the access token's) has passed and it has no `refresh_token`: CLIProxyAPI renews a refreshable token on the next request (`AuthAccount.isExpired` vs `isAccessExpired`); `ok` when any such account has every covering window above 0% or no usage to go by, `unknown` when none of them has usage (and always for Antigravity and Copilot, which have no availability usage reader); else `exhausted` with the window and `until` of the account that comes back first (an account is back when the last of its exhausted windows resets). Mistral is the exception: which of its two budgets DroidProxy traffic draws from is unverified, so a Mistral account is blocked only when every covering window is out, and is back when the first resets. A window with `overageBilled` (Mistral pay-as-you-go) never counts as exhausted. A window covers every model of its provider except Claude's family windows (`Weekly (Opus)` only Opus, `Weekly (Sonnet)` only Sonnet) and Claude's other-product windows (`Weekly (OAuth Apps)`, `(Cowork)`, `(Omelette)`), which cover none.
 - **Usage source**: route every Codex, Claude, Grok and Mistral quota fetch through `OAuthUsageTracker.fetchUsage` and its shared `OAuthUsageCache`. The cache keys by provider and credential-file path (plus the account id for Mistral, whose accounts share one `accounts.json`), not endpoint filter or bearer token, and coalesces in-flight reads across `/models`, `/usage` and Settings. Claude waits at least five minutes plus 0–30 s jitter after each attempt; 429 fallback waits grow 5/10/20/40/60 minutes, never shorter than `Retry-After`. Mistral polls every five minutes (a monthly budget). Antigravity uses 60 s; other providers retain a 15 s interval. Failed reads preserve the last successful windows and sample time while carrying the error. Samples, request reservations and cooldowns survive restart in `~/.droidproxy/usage-cache.json` (0600, no tokens). Do not bypass the cache on manual refresh or token rotation.
 - **Launched by Droid Office.** `open -g -a DroidProxy.app --args --launched-by droid-office` runs normally but shows nothing of its own: no notification prompt or "Server Started" banner, and Sparkle starts only when the owner opens Settings or Check for Updates (`LaunchContext`).
+
+### Usage dashboard
+
+Settings' Oh My CPA button installs the verified native arm64 engine on demand and opens the bundled DroidProxy dashboard. The engine starts after CLIProxyAPI and stops when DroidProxy stops. Its executable, `.env` (0600), log, and SQLite data live in `~/.droidproxy/oh-my-cpa/` (0700). Updates retain `.env` and data; only a port move updates the listen address. Never rotate `OMCPA_MASTER_KEY` on an existing install. Uninstall removes the folder and its history.
+
+`ServerManager` passes the generated management key to CLIProxyAPI as `MANAGEMENT_PASSWORD` while the engine is installed. A backend restart applies key changes; engine updates do not restart the backend when the key is unchanged. This environment variable also enables CLIProxyAPI's built-in management panel and allows remote management if the backend is configured to listen off-loopback. It does not replace the saved remote-management secret.
+
+Dashboard routes require a loopback peer, local `Host`, and same-origin browser requests (or direct navigation). The engine cookie is attached server-side, never put on the clipboard.
+
+| Route under `/droidproxy/dashboard` | Behavior |
+| --- | --- |
+| `GET /` and `GET /<file>` | Serve `Contents/Resources/dashboard/` from the app bundle, with no directory traversal. |
+| `GET /context.json` | App version, engine state and console URL, model names, account metadata (no credentials), and the current `/droidproxy/usage` payload. |
+| `ANY /api/<rest>?<query>` | Relay to the engine with the server's `omc_session` cookie. Stream response bytes as received, retry auth once on 401, and return 503 while the engine is unavailable. |
+| `GET /console` | 302 to the engine's full console, with a host-scoped `omc_session` cookie. |
 
 ## Auth And Providers
 
@@ -159,6 +176,8 @@ Behavior to know:
 | `src/Sources/FactoryModels.swift` | Reads and merges DroidProxy's entries in `~/.factory/settings.json` (`customModels`), with the timestamped backup. |
 | `src/Sources/LaunchContext.swift` | Recognizes a launch by Droid Office (`--launched-by droid-office`). |
 | `src/Sources/UsageEndpoint.swift` | Serves `GET /droidproxy/usage` JSON for ThinkingProxy and builds the `curl` command the Settings gauges copy on click. Reuses `OAuthUsageTracker.fetchUsage` and `AuthManager.loadAccountsSnapshot`. |
+| `src/Sources/DashboardAPI.swift`, `DashboardEndpoint.swift` | Usage dashboard route parsing and responses, static serving, and the authenticated streaming relay. |
+| `src/Sources/OhMyCPA.swift`, `OhMyCPAManager.swift`, `OhMyCPAViews.swift` | Engine configuration and release verification, engine/session lifecycle, and the Settings button and install sheet. |
 | `src/Sources/ClaudeAnthropicBetaRewriter.swift` | Strips `fast-mode-*` from Claude `Anthropic-Beta` headers (never injects it) and, on thinking requests, drops `redact-thinking-2026-02-12` then appends the visible-thinking beta list. |
 | `src/Sources/GrokAuth.swift` | Grok device-flow OAuth, token refresh (single-flight + terminal-refresh quarantine), path/header helpers. all Grok chat models → `cli-chat-proxy.grok.com` plus `x-grok-model-override`; `grok-imagine-*` → `api.x.ai`. |
 | `src/Sources/GrokRequestSanitizer.swift` | Remaps Factory `custom` tools to `function` (and drops unsupported types) before Grok upstream. |

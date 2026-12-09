@@ -30,6 +30,7 @@ class ThinkingProxy {
     private(set) var isRunning = false
     /// Serves `/droidproxy/control/`; nil until the app has written this launch's token.
     var control: ControlEndpoint?
+    var dashboard: DashboardEndpoint?
     private let stateQueue = DispatchQueue(label: "io.automaze.droidproxy.thinking-proxy-state")
 
     init(proxyPort: UInt16 = 8317, targetPort: UInt16 = 8318,
@@ -267,6 +268,15 @@ class ThinkingProxy {
      Processes the HTTP request, modifies it if needed, and forwards to CLIProxyAPI
      */
     private func processRequest(data: Data, connection: NWConnection) {
+        if DashboardAPI.recognizes(data) {
+            if let dashboard {
+                dashboard.handle(data, client: connection, proxyPort: proxyPort)
+            } else {
+                sendJSON(to: connection, statusCode: 503,
+                         body: ControlAPI.Response.error(503, "The usage dashboard isn't ready yet.").body)
+            }
+            return
+        }
         if ControlAPI.looksLikeControlRequest(data) {
             handleControlRequest(data: data, connection: connection)
             return
@@ -295,15 +305,6 @@ class ThinkingProxy {
         let path = parts[1]
         let httpVersion = parts[2]
         NSLog("[ThinkingProxy] Incoming request: \(method) \(path)")
-
-        if method == "GET", let ticket = OhMyCPAHandoff.ticket(forRequestPath: path) {
-            let response = OhMyCPAHandoff.response(
-                for: OhMyCPAHandoff.shared.redeem(ticket),
-                fallback: OhMyCPAHandoff.shared.lastLocation
-            )
-            connection.send(content: response, completion: .contentProcessed({ _ in connection.cancel() }))
-            return
-        }
 
         if method == "GET", let usageFilter = UsageEndpoint.filter(forRequestPath: path) {
             Task {

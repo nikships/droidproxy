@@ -85,11 +85,12 @@ struct OhMyCPAMarkShape: Shape {
 
 // MARK: - Header button
 
-/// The title-bar button: installs Oh My CPA on first use, opens the signed-in
-/// dashboard after that. The mark's corner turns orange while it runs.
+/// The title-bar button installs the engine on first use, then opens the
+/// DroidProxy usage dashboard. The mark's corner turns orange while it runs.
 struct OhMyCPAHeaderButton: View {
     @ObservedObject var manager: OhMyCPAManager
     let onOpen: () -> Void
+    let onOpenConsole: () -> Void
     let onShowDetails: () -> Void
     let onUninstall: () -> Void
     @State private var hovering = false
@@ -137,30 +138,27 @@ struct OhMyCPAHeaderButton: View {
         }
         .buttonStyle(.plain)
         .onHover { inside in
+            if inside { manager.checkForUpdateInBackground() }
             withAnimation(FactoryTheme.motion) { hovering = inside }
         }
         .pointingHandCursor()
         .help(helpText)
-        .accessibilityLabel("Oh My CPA")
+        .accessibilityLabel("Oh My CPA Usage Dashboard")
         .accessibilityHint(manager.isInstalled ? "Opens the request analytics dashboard" : "Offers to install the request analytics dashboard")
         .contextMenu {
             if manager.isInstalled {
                 Button("Open Dashboard", action: onOpen)
-                Button("Copy Sign-in Key") { _ = manager.copySignInKey() }
-                if manager.droidAvailable {
-                    if manager.droidConnected {
-                        Button("Disconnect from Droid") { Task { _ = await manager.disconnectDroid() } }
-                    } else {
-                        Button("Connect to Droid (MCP)") { Task { _ = await manager.connectDroid() } }
-                    }
-                }
+                Button("Open Full Console", action: onOpenConsole)
                 if manager.updateAvailable, let latest = manager.latestVersion {
-                    Button("Update to v\(latest)") { onShowDetails(); Task { _ = await manager.install(connectDroid: false) } }
+                    Button("Update to v\(latest)") { onShowDetails(); Task { _ = await manager.install() } }
+                        .disabled(manager.isBusy)
                 }
                 Divider()
-                Button("Restart") { Task { await manager.restart() } }
+                Button("Restart") { Task { await manager.restart(); if !manager.isRunning { onShowDetails() } } }
+                    .disabled(manager.isBusy)
                 Button("Show Log") { NSWorkspace.shared.open(manager.paths.log) }
                 Button("Uninstall…", action: onUninstall)
+                    .disabled(manager.isBusy)
             } else {
                 Button("Install Oh My CPA…", action: onShowDetails)
             }
@@ -168,13 +166,13 @@ struct OhMyCPAHeaderButton: View {
     }
 
     private var helpText: String {
-        guard manager.isInstalled else { return "Oh My CPA: request analytics for DroidProxy (not installed)" }
+        guard manager.isInstalled else { return "Install the DroidProxy usage dashboard" }
         if manager.updateAvailable, let latest = manager.latestVersion {
-            return "Open Oh My CPA. Update to v\(latest) available (right-click)."
+            return "Open Usage Dashboard. Update to v\(latest) available (right-click)."
         }
         switch manager.phase {
         case .failed(let reason): return reason
-        default: return "Open Oh My CPA (right-click for more)"
+        default: return "Open Usage Dashboard (right-click for more)"
         }
     }
 }
@@ -187,7 +185,6 @@ struct OhMyCPASheet: View {
     @ObservedObject var manager: OhMyCPAManager
     let onClose: () -> Void
     let onInstalled: () -> Void
-    @State private var connectDroid = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -203,7 +200,7 @@ struct OhMyCPASheet: View {
         .frame(width: 460)
         .background(FactoryTheme.surface)
         .preferredColorScheme(.dark)
-        .onAppear { manager.refreshDroidState() }
+        .interactiveDismissDisabled(manager.isBusy)
     }
 
     private var installed: Bool { manager.isInstalled }
@@ -212,7 +209,7 @@ struct OhMyCPASheet: View {
         HStack(spacing: 10) {
             OhMyCPAMark(ink: FactoryTheme.text, reading: FactoryTheme.accent)
                 .frame(width: 14, height: 14)
-            Text("OH MY CPA")
+            Text("DROIDPROXY USAGE")
                 .font(FactoryTheme.mono(11, .semibold))
                 .tracking(1.4)
                 .foregroundColor(FactoryTheme.text)
@@ -258,71 +255,27 @@ struct OhMyCPASheet: View {
     private var intro: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("See every request DroidProxy serves")
+                Text("See what your Droid requests cost")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(FactoryTheme.text)
-                Text("Oh My CPA is a free, open-source dashboard for the CLIProxyAPI backend inside DroidProxy: each request with its model, account, tokens, latency and cost, plus spend over time and quota per account.")
+                Text("Track estimated spend, tokens, prompt-cache usage, and latency across your Factory models and accounts. See quota and request history in one local dashboard.")
                     .font(.system(size: 12))
                     .foregroundColor(FactoryTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             section("01", "WHAT INSTALL DOES") {
-                bullet("Downloads Oh My CPA (about 23 MB) from its GitHub release and checks the SHA-256.")
-                bullet("Runs it on this Mac only, while DroidProxy runs.")
-                bullet("Restarts DroidProxy's backend once, for about two seconds, so the dashboard can read it.")
+                bullet("Downloads and verifies Oh My CPA, the open-source data engine.")
+                bullet("Runs the engine on this Mac only, alongside DroidProxy.")
+                bullet("Briefly restarts DroidProxy’s backend to connect the engine.")
             }
 
             section("02", "GOOD TO KNOW") {
-                bullet("DroidProxy signs you in whenever it opens the dashboard.")
-                bullet("History starts now. Requests made before install aren't recorded.")
-                bullet("Config edits made in Oh My CPA last until DroidProxy next rewrites its config. Use DroidProxy's own switches for anything you want to keep.")
+                bullet("History comes from DroidProxy’s CLIProxyAPI backend. Requests routed directly to Grok or Copilot aren’t recorded.")
+                bullet("Your usage history is stored on this Mac.")
             }
 
-            if manager.droidAvailable {
-                droidToggle
-            }
         }
-    }
-
-    private var droidToggle: some View {
-        Button {
-            withAnimation(FactoryTheme.motion) { connectDroid.toggle() }
-        } label: {
-            HStack(alignment: .top, spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(connectDroid ? FactoryTheme.accent : Color.clear)
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .strokeBorder(connectDroid ? FactoryTheme.accent : FactoryTheme.borderStrong, lineWidth: 1)
-                    if connectDroid {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundColor(FactoryTheme.base)
-                    }
-                }
-                .frame(width: 14, height: 14)
-                .padding(.top, 1)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("CONNECT TO DROID")
-                        .font(FactoryTheme.mono(10, .semibold))
-                        .tracking(1.2)
-                        .foregroundColor(FactoryTheme.text)
-                    Text("Adds Oh My CPA as an MCP server in ~/.factory/mcp.json, so you can ask Droid what you spent today or which account is near its limit.")
-                        .font(.system(size: 11))
-                        .foregroundColor(FactoryTheme.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: FactoryTheme.radius).fill(FactoryTheme.raised))
-            .overlay(RoundedRectangle(cornerRadius: FactoryTheme.radius).strokeBorder(FactoryTheme.border, lineWidth: 1))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(connectDroid ? [.isButton, .isSelected] : .isButton)
     }
 
     // MARK: Installed
@@ -333,7 +286,7 @@ struct OhMyCPASheet: View {
                 Text(manager.phase == .running ? "Oh My CPA is running" : "Oh My CPA is installed")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(FactoryTheme.text)
-                if let url = manager.settings?.dashboardURL {
+                if let url = manager.dashboardURL {
                     Text(url.absoluteString)
                         .font(FactoryTheme.mono(11))
                         .foregroundColor(FactoryTheme.textSecondary)
@@ -356,11 +309,11 @@ struct OhMyCPASheet: View {
             (.downloading(fraction: 0), "DOWNLOAD"),
             (.verifying, "VERIFY SHA-256"),
             (.restartingBackend, "RESTART BACKEND"),
-            (.starting, "START DASHBOARD"),
+            (.starting, "START DATA ENGINE"),
         ]
         let current = steps.firstIndex { Self.sameStep($0.0, step) } ?? 0
         return VStack(alignment: .leading, spacing: 16) {
-            Text(installed && manager.phase == .starting ? "Starting Oh My CPA" : "Installing Oh My CPA")
+            Text(manager.phase == .starting ? "Starting the dashboard engine" : "Setting up the usage dashboard")
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundColor(FactoryTheme.text)
             VStack(alignment: .leading, spacing: 10) {
@@ -480,9 +433,8 @@ struct OhMyCPASheet: View {
     }
 
     private func install() {
-        let connect = connectDroid && !installed
         Task {
-            if await manager.install(connectDroid: connect) { onInstalled() }
+            if await manager.install() { onInstalled() }
         }
     }
 

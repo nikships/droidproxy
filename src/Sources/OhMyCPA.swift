@@ -2,8 +2,8 @@ import CryptoKit
 import Darwin
 import Foundation
 
-/// Oh My CPA (github.com/WizisCool/oh-my-cpa): an optional third-party web
-/// console for the bundled CLIProxyAPI. DroidProxy downloads its native
+/// Oh My CPA (github.com/WizisCool/oh-my-cpa): the optional data engine for
+/// DroidProxy's usage dashboard. DroidProxy downloads its native
 /// darwin/arm64 release into `~/.droidproxy/oh-my-cpa/` on request and runs it
 /// as a child process bound to loopback. Everything here is pure or file-level
 /// so it can be tested without the app.
@@ -14,7 +14,6 @@ enum OhMyCPA {
     /// The console talks to CLIProxyAPI directly, not through ThinkingProxy.
     static let backendURL = "http://127.0.0.1:8318"
     static let preferredPorts = Array(8320...8339)
-    static let droidServerName = "oh-my-cpa"
 
     // MARK: Files
 
@@ -80,10 +79,8 @@ enum OhMyCPA {
             self.init(port: port, masterKey: master, managementKey: management)
         }
 
-        var dashboardURL: URL { URL(string: "http://127.0.0.1:\(port)/")! }
         var healthURL: URL { URL(string: "http://127.0.0.1:\(port)/api/healthz")! }
         var loginURL: URL { URL(string: "http://127.0.0.1:\(port)/api/auth/login")! }
-        var mcpURL: String { "http://127.0.0.1:\(port)/api/mcp" }
     }
 
     static func port(fromListenAddress address: String) -> Int? {
@@ -95,16 +92,27 @@ enum OhMyCPA {
     static func parseEnv(_ text: String) -> [String: String] {
         var values: [String: String] = [:]
         for raw in text.split(whereSeparator: \.isNewline) {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            guard !line.isEmpty, !line.hasPrefix("#"), let equals = line.firstIndex(of: "=") else { continue }
-            let key = line[..<equals].trimmingCharacters(in: .whitespaces)
-            var value = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
-            if value.count >= 2, let first = value.first, first == value.last, first == "\"" || first == "'" {
-                value = String(value.dropFirst().dropLast())
+            guard let (key, rest) = envLine(raw), values[key] == nil else { continue }
+            if let quote = rest.first, quote == "\"" || quote == "'" {
+                guard let end = rest.dropFirst().firstIndex(of: quote) else { continue }
+                values[key] = String(rest[rest.index(after: rest.startIndex)..<end])
+            } else {
+                values[key] = rest.prefix { $0 != "#" }.trimmingCharacters(in: .whitespaces)
             }
-            values[key] = value
         }
         return values
+    }
+
+    private static func envLine(_ raw: Substring) -> (String, String)? {
+        var line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if line.hasPrefix("export ") { line.removeFirst("export ".count) }
+        guard !line.hasPrefix("#"), let equals = line.firstIndex(of: "=") else { return nil }
+        let key = line[..<equals].trimmingCharacters(in: .whitespaces)
+        return (key, line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces))
+    }
+
+    static func setListenPort(_ port: Int, in existing: String) -> String {
+        updatingEnv(existing, keys: [("OMCPA_LISTEN_ADDR", "127.0.0.1:\(port)")])
     }
 
     /// Renders the `.env`. When `existing` is given, DroidProxy's keys are
@@ -129,26 +137,23 @@ enum OhMyCPA {
             lines += owned.map { "\($0.0)=\($0.1)" }
             return lines.joined(separator: "\n") + "\n"
         }
-        var remaining = Dictionary(uniqueKeysWithValues: owned)
-        var lines: [String] = []
-        for raw in existing.components(separatedBy: "\n") {
-            let trimmed = raw.trimmingCharacters(in: .whitespaces)
-            if !trimmed.hasPrefix("#"), let equals = trimmed.firstIndex(of: "=") {
-                let key = trimmed[..<equals].trimmingCharacters(in: .whitespaces)
-                // The master key is never replaced once data exists.
-                if key == "OMCPA_MASTER_KEY" { remaining[key] = nil; lines.append(raw); continue }
-                if let value = remaining.removeValue(forKey: key) {
-                    lines.append("\(key)=\(value)")
-                    continue
-                }
-            }
-            lines.append(raw)
+        return updatingEnv(existing, keys: owned)
+    }
+
+    private static func updatingEnv(_ existing: String, keys: [(String, String)]) -> String {
+        let owned = Dictionary(uniqueKeysWithValues: keys)
+        var seen = Set<String>()
+        var lines = existing.components(separatedBy: "\n").map { raw in
+            guard let (key, _) = envLine(raw[...]), let value = owned[key], seen.insert(key).inserted,
+                  key != "OMCPA_MASTER_KEY" else { return raw }
+            return "\(key)=\(value)" + (raw.hasSuffix("\r") ? "\r" : "")
         }
-        while lines.last?.isEmpty == true { lines.removeLast() }
-        for (key, value) in owned where remaining[key] != nil {
-            lines.append("\(key)=\(value)")
+        let missing = keys.filter { !seen.contains($0.0) }.map { "\($0.0)=\($0.1)" }
+        if !missing.isEmpty {
+            if lines.last == "" { lines.removeLast() }
+            lines += missing + [""]
         }
-        return lines.joined(separator: "\n") + "\n"
+        return lines.joined(separator: "\n")
     }
 
     static func randomHex(byteCount: Int = 32) -> String? {
@@ -179,16 +184,18 @@ enum OhMyCPA {
 
     static func parseRelease(_ data: Data) -> Release? {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let tag = json["tag_name"] as? String,
+              let tag = json["tag_name"] as? String, versionParts(tag) != nil,
               let assets = json["assets"] as? [[String: Any]] else { return nil }
         let wanted = assetName(forVersion: tag)
         func asset(_ name: String) -> [String: Any]? { assets.first { $0["name"] as? String == name } }
         guard let archive = asset(wanted),
-              let archiveURL = (archive["browser_download_url"] as? String).flatMap(URL.init(string:)),
+              let archiveURL = releaseAssetURL(archive, name: wanted, tag: tag),
               let sums = asset("checksums.txt"),
-              let sumsURL = (sums["browser_download_url"] as? String).flatMap(URL.init(string:)) else { return nil }
+              let sumsURL = releaseAssetURL(sums, name: "checksums.txt", tag: tag) else { return nil }
         let digest = (archive["digest"] as? String).flatMap { value -> String? in
-            value.hasPrefix("sha256:") ? String(value.dropFirst("sha256:".count)).lowercased() : nil
+            guard value.hasPrefix("sha256:") else { return nil }
+            let hex = value.dropFirst("sha256:".count)
+            return isSHA256(hex) ? hex.lowercased() : nil
         }
         return Release(
             version: normalizedVersion(tag),
@@ -200,13 +207,25 @@ enum OhMyCPA {
         )
     }
 
+    private static func releaseAssetURL(_ asset: [String: Any], name: String, tag: String) -> URL? {
+        let expected = "https://github.com/\(repository)/releases/download/\(tag)/\(name)"
+        guard asset["browser_download_url"] as? String == expected else { return nil }
+        return URL(string: expected)
+    }
+
+    private static func isSHA256(_ value: Substring) -> Bool {
+        value.utf8.count == 64 && value.utf8.allSatisfy {
+            (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
+        }
+    }
+
     /// The SHA-256 that `checksums.txt` lists for exactly `asset`.
     static func checksum(for asset: String, in checksums: String) -> String? {
         for line in checksums.split(whereSeparator: \.isNewline) {
             let fields = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
             guard fields.count == 2 else { continue }
             let name = fields[1].hasPrefix("*") ? fields[1].dropFirst() : fields[1]
-            if name == asset, fields[0].count == 64 { return fields[0].lowercased() }
+            if name == asset, isSHA256(fields[0]) { return fields[0].lowercased() }
         }
         return nil
     }
@@ -223,16 +242,23 @@ enum OhMyCPA {
 
     /// Numeric dotted comparison; a missing component counts as 0.
     static func isVersion(_ candidate: String, newerThan current: String) -> Bool {
-        func parts(_ value: String) -> [Int] {
-            normalizedVersion(value).split(separator: "-").first.map { $0.split(separator: ".").map { Int($0) ?? 0 } } ?? []
-        }
-        let a = parts(candidate), b = parts(current)
+        guard let a = versionParts(candidate) else { return false }
+        let b = versionParts(current) ?? []
         for index in 0..<max(a.count, b.count) {
             let x = index < a.count ? a[index] : 0
             let y = index < b.count ? b[index] : 0
             if x != y { return x > y }
         }
         return false
+    }
+
+    private static func versionParts(_ value: String) -> [Int]? {
+        let parts = normalizedVersion(value).split(separator: ".", omittingEmptySubsequences: false)
+        let numbers = parts.compactMap { part -> Int? in
+            guard !part.isEmpty, part.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+            return Int(part)
+        }
+        return parts.count == numbers.count ? numbers : nil
     }
 
     // MARK: Health
@@ -269,7 +295,7 @@ enum OhMyCPA {
     }
 
     static func firstFreePort(preferring current: Int? = nil, isFree: (Int) -> Bool = isPortFree) -> Int? {
-        if let current, isFree(current) { return current }
+        if let current, preferredPorts.contains(current), isFree(current) { return current }
         return preferredPorts.first(where: isFree)
     }
 
@@ -285,134 +311,13 @@ enum OhMyCPA {
                   (json["level"] as? String)?.uppercased() == "ERROR" else { continue }
             let message = json["msg"] as? String
             let error = json["error"] as? String
-            return [message, error].compactMap { $0 }.joined(separator: ": ").nilIfEmpty
+            if let reason = [message, error].compactMap({ $0?.nilIfEmpty }).joined(separator: ": ").nilIfEmpty {
+                return reason
+            }
         }
         return lines.last?.trimmingCharacters(in: .whitespaces).nilIfEmpty
     }
 
-    // MARK: Droid MCP
-
-    /// Droid keeps user MCP servers in `~/.factory/mcp.json`
-    /// (docs.factory.com/harness/mcp.md, "Configuration file").
-    static var droidMCPConfig: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".factory", isDirectory: true)
-            .appendingPathComponent("mcp.json")
-    }
-
-    /// The URL Droid has registered for the console's MCP server, if any.
-    static func droidMCPURL(configData: Data?) -> String? {
-        guard let configData,
-              let json = try? JSONSerialization.jsonObject(with: configData) as? [String: Any],
-              let servers = json["mcpServers"] as? [String: Any],
-              let server = servers[droidServerName] as? [String: Any] else { return nil }
-        return server["url"] as? String
-    }
-
-    static func droidAddArguments(settings: Settings) -> [String] {
-        [
-            "mcp", "add", droidServerName, settings.mcpURL,
-            "--type", "http",
-            "--header", "Authorization: Bearer \(settings.managementKey)",
-            "--no-oauth",
-        ]
-    }
-
-    static func droidExecutable(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL? {
-        let candidates = [
-            home.appendingPathComponent(".local/bin/droid").path,
-            "/opt/homebrew/bin/droid",
-            "/usr/local/bin/droid",
-        ]
-        return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }.map(URL.init(fileURLWithPath:))
-    }
-}
-
-/// One-shot browser sign-in: the console's session cookie is host-scoped
-/// (`omc_session`, `Path=/`), and cookies ignore ports, so a redirect served by
-/// ThinkingProxy on `127.0.0.1:8317` can set it for the console on
-/// `127.0.0.1:<port>`. Tickets live two minutes and survive a repeat (a
-/// browser prefetch must not burn the real click).
-final class OhMyCPAHandoff {
-    static let shared = OhMyCPAHandoff()
-    static let path = "/droidproxy/oh-my-cpa/open"
-    static let lifetime: TimeInterval = 120
-
-    struct Grant: Equatable {
-        let cookie: String
-        let location: URL
-        let expires: Date
-    }
-
-    private let lock = NSLock()
-    private var grants: [String: Grant] = [:]
-    private var location: URL?
-
-    /// Where an expired or unknown ticket is sent instead: the console's
-    /// own sign-in page.
-    var lastLocation: URL? {
-        lock.lock(); defer { lock.unlock() }
-        return location
-    }
-
-    func issue(cookie: String, location: URL, now: Date = Date()) -> String? {
-        guard let ticket = OhMyCPA.randomHex(byteCount: 16) else { return nil }
-        lock.lock(); defer { lock.unlock() }
-        grants = grants.filter { $0.value.expires > now }
-        grants[ticket] = Grant(cookie: cookie, location: location, expires: now.addingTimeInterval(Self.lifetime))
-        self.location = location
-        return ticket
-    }
-
-    func redeem(_ ticket: String, now: Date = Date()) -> Grant? {
-        lock.lock(); defer { lock.unlock() }
-        guard let grant = grants[ticket], grant.expires > now else { return nil }
-        return grant
-    }
-
-    static func ticket(forRequestPath requestPath: String) -> String? {
-        guard let components = URLComponents(string: requestPath), components.path == path else { return nil }
-        return components.queryItems?.first { $0.name == "ticket" }?.value ?? ""
-    }
-
-    /// The raw HTTP response for a hand-off request: a 302 that sets the
-    /// cookie, or (for an unknown/expired ticket) a page that sends the browser
-    /// on to `fallback` so it can sign in by hand.
-    static func response(for grant: Grant?, fallback: URL?) -> Data {
-        if let grant {
-            let head = "HTTP/1.1 302 Found\r\n" +
-                "Location: \(grant.location.absoluteString)\r\n" +
-                "Set-Cookie: \(grant.cookie)\r\n" +
-                "Cache-Control: no-store\r\n" +
-                "Content-Length: 0\r\n" +
-                "Connection: close\r\n\r\n"
-            return Data(head.utf8)
-        }
-        let target = fallback?.absoluteString ?? "about:blank"
-        let body = "<!doctype html><meta http-equiv=\"refresh\" content=\"0;url=\(target)\"><title>Oh My CPA</title>"
-        let head = "HTTP/1.1 200 OK\r\n" +
-            "Content-Type: text/html; charset=utf-8\r\n" +
-            "Cache-Control: no-store\r\n" +
-            "Content-Length: \(body.utf8.count)\r\n" +
-            "Connection: close\r\n\r\n"
-        return Data((head + body).utf8)
-    }
-
-    /// Rebuilds the `Set-Cookie` value DroidProxy forwards. `SameSite=Lax`
-    /// instead of the console's `Strict` so the cookie survives the redirect
-    /// chain that started outside the browser; the console only checks the
-    /// signed value.
-    static func setCookieValue(from cookie: HTTPCookie) -> String {
-        var parts = ["\(cookie.name)=\(cookie.value)", "Path=\(cookie.path.isEmpty ? "/" : cookie.path)", "HttpOnly", "SameSite=Lax"]
-        if let expires = cookie.expiresDate {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = TimeZone(identifier: "GMT")
-            formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
-            parts.append("Expires=\(formatter.string(from: expires))")
-        }
-        return parts.joined(separator: "; ")
-    }
 }
 
 extension String {

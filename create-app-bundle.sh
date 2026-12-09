@@ -14,7 +14,6 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC_DIR="$PROJECT_DIR/src"
 APP_NAME="DroidProxy"
 BUNDLE_ID="com.droidproxy.app"
-BUILD_DIR="$SRC_DIR/.build/release"
 APP_DIR="$PROJECT_DIR/$APP_NAME.app"
 
 # Build the Swift executable first
@@ -39,10 +38,12 @@ else
 fi
 if [ -n "$TARGET_ARCH" ]; then
     echo "Building for architecture: $TARGET_ARCH"
-    swift build -c release --arch "$TARGET_ARCH" "${LINK_OVERRIDE[@]}"
+    ARCH_ARGS=(--arch "$TARGET_ARCH")
 else
-    swift build -c release "${LINK_OVERRIDE[@]}"
+    ARCH_ARGS=()
 fi
+swift build -c release "${ARCH_ARGS[@]}" "${LINK_OVERRIDE[@]}"
+BUILD_DIR="$(swift build -c release "${ARCH_ARGS[@]}" --show-bin-path)"
 cd "$PROJECT_DIR"
 echo -e "${GREEN}✅ Build complete${NC}"
 

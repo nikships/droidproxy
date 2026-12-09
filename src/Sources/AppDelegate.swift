@@ -4,6 +4,7 @@ import WebKit
 import UserNotifications
 import Sparkle
 
+@MainActor
 class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotificationCenterDelegate {
     var statusItem: NSStatusItem!
     var menu: NSMenu!
@@ -27,6 +28,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         static let startStop = 100
         static let copyURL = 102
         static let dashboard = 103
+        static let usageDashboard = 104
     }
     
     override init() {
@@ -92,6 +94,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
     
     private func setupOhMyCPA() {
         ohMyCPA = OhMyCPAManager()
+        thinkingProxy.dashboard = DashboardEndpoint(manager: ohMyCPA)
+        ohMyCPA.backendRunning = { [weak self] in self?.serverManager.isRunning == true }
+        ohMyCPA.installationChanged = { [weak self] in self?.updateMenuBarStatus() }
         ohMyCPA.applyBackendKey = { [weak self] in
             guard let serverManager = self?.serverManager else { return false }
             return await withCheckedContinuation { continuation in
@@ -206,6 +211,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         dashboardItem.tag = MenuTag.dashboard
         menu.addItem(dashboardItem)
 
+        let usageDashboardItem = NSMenuItem(title: "Open Usage Dashboard", action: #selector(openUsageDashboard), keyEquivalent: "")
+        usageDashboardItem.target = self
+        usageDashboardItem.tag = MenuTag.usageDashboard
+        usageDashboardItem.isHidden = true
+        menu.addItem(usageDashboardItem)
+
         menu.addItem(NSMenuItem.separator())
 
         let checkForUpdatesItem = NSMenuItem(title: "Check for Updates...", action: #selector(checkForUpdates(_:)), keyEquivalent: "u")
@@ -291,11 +302,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            guard let win = self?.settingsWindow else { return }
-            self?.applyTheme(to: win)
+            MainActor.assumeIsolated {
+                guard let win = self?.settingsWindow else { return }
+                self?.applyTheme(to: win)
+            }
         }
 
-        let contentView = SettingsView(providers: providerController, ohMyCPA: ohMyCPA)
+        let contentView = SettingsView(providers: providerController, ohMyCPA: ohMyCPA, toggleServer: { [weak self] in
+            self?.toggleServer()
+        })
         window.contentView = NSHostingView(rootView: contentView)
 
         settingsWindow = window
@@ -372,6 +387,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         // Stop the thinking proxy first to stop accepting new requests,
         // then shut down the CLIProxyAPI backend.
         thinkingProxy.stop()
+        ohMyCPA.stopNow()
         serverManager.stop()
         updateMenuBarStatus()
     }
@@ -401,6 +417,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         }
     }
 
+    @objc func openUsageDashboard() {
+        Task { @MainActor in
+            if !(await ohMyCPA.openDashboard()), case .failed(let reason) = ohMyCPA.phase {
+                showNotification(title: "Couldn’t Open Usage Dashboard", body: reason)
+            }
+        }
+    }
+
     @objc func handleAuthDirectoryChanged() {
         NSLog("[AppDelegate] Auth directory changed notification received — refreshing settings")
         // Re-open the settings window if it's already onscreen so the user sees
@@ -419,6 +443,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         menu.item(withTag: MenuTag.startStop)?.title = isRunning ? "Stop Server" : "Start Server"
         menu.item(withTag: MenuTag.copyURL)?.isEnabled = isRunning
         menu.item(withTag: MenuTag.dashboard)?.isEnabled = isRunning
+        menu.item(withTag: MenuTag.usageDashboard)?.isHidden = ohMyCPA?.isInstalled != true
 
         updateStatusBarIcon(isRunning: isRunning)
     }
@@ -444,9 +469,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
 
     @objc func quit() {
         // Stop servers and give cleanup a moment before actually terminating.
+        ohMyCPA.stopNow()
         stopServersIfRunning()
         copilotGateway.stop()
-        ohMyCPA.stopNow()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             NSApp.terminate(nil)
         }
@@ -459,9 +484,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         authDirectoryMonitor?.stop()
         authDirectoryMonitor = nil
         windowPrimer?.stop()
+        ohMyCPA.stopNow()
         stopServersIfRunning()
         copilotGateway.stop()
-        ohMyCPA.stopNow()
         ControlDiscovery.remove()
         RequestJournal.shared.flush()
     }
@@ -491,7 +516,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
 
     // MARK: - UNUserNotificationCenterDelegate
     
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .sound])
     }
 }

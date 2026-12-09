@@ -208,8 +208,9 @@ class ServerManager: ObservableObject {
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: bundledPath)
             proc.arguments = ["-config", configPath]
-            // MANAGEMENT_PASSWORD turns on CLIProxyAPI's management API without
-            // touching the user's own remote-management secret in the config.
+            // Enables CLIProxyAPI's management routes and panel, including remote
+            // management if the backend is bound off-loopback. This doesn't
+            // change the user's config secret.
             var environment = ProcessInfo.processInfo.environment
             let managementKey = OhMyCPA.managementKey()
             environment["MANAGEMENT_PASSWORD"] = managementKey
@@ -276,7 +277,7 @@ class ServerManager: ObservableObject {
             completion(true)
             return
         }
-        addLog("Restarting the backend to turn on its management API for Oh My CPA")
+        addLog("Restarting the backend to apply the Oh My CPA management key change")
         stop { [weak self] in
             guard let self else { return completion(false) }
             self.start(completion: completion)
