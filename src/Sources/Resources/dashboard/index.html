@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DroidProxy — Usage</title>
+  <link rel="icon" type="image/svg+xml" href="rotor.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <img class="brand-mark" src="rotor.svg" alt="" width="20" height="20">
+        <div class="brand-title">
+          <span>DROIDPROXY</span>
+          <span class="brand-sep">/</span>
+          <span class="brand-sub">USAGE</span>
+        </div>
+        <span class="brand-ver tabular" id="appVersion"></span>
+      </div>
+
+      <div class="topbar-controls">
+        <div class="live-pill" id="livePill" title="Live telemetry status">
+          <span class="live-dot is-idle" id="liveDot"></span>
+          <span id="liveLabel">CONNECTING</span>
+          <span class="live-updated tabular" id="liveUpdated"></span>
+        </div>
+
+        <div class="seg" role="group" aria-label="Time range" id="rangeSwitch">
+          <button type="button" class="seg-btn" data-preset="24h" aria-pressed="false">24H</button>
+          <button type="button" class="seg-btn is-active" data-preset="7d" aria-pressed="true">7D</button>
+          <button type="button" class="seg-btn" data-preset="30d" aria-pressed="false">30D</button>
+        </div>
+
+        <button type="button" class="btn btn-secondary btn-icon" id="refreshBtn" title="Refresh now (R)" aria-label="Refresh now">↻</button>
+
+        <a class="btn btn-quiet" id="consoleLink" href="console" target="_blank" rel="noopener noreferrer">FULL CONSOLE ↗</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <!-- Inline warning / soft error strip (keeps existing data visible) -->
+    <div class="notice is-hidden" id="softNotice" role="status">
+      <div class="notice-left">
+        <span class="notice-tag is-err" id="softNoticeTag">ERR</span>
+        <span class="notice-text" id="softNoticeText"></span>
+      </div>
+      <button type="button" class="btn btn-secondary" id="softNoticeRetry">RETRY →</button>
+    </div>
+
+    <!-- Starting state (OMC 503) -->
+    <section class="state-panel is-hidden" id="startingState" aria-live="polite">
+      <div class="state-mark-wrap">
+        <img src="rotor.svg" alt="" width="28" height="28">
+      </div>
+      <div class="state-eyebrow">00 ENGINE</div>
+      <h1 class="state-title">Starting the data engine</h1>
+      <p class="state-body" id="startingDetail">
+        Oh My CPA is initializing its local usage database. This page checks automatically and loads as soon as it answers.
+      </p>
+      <div class="state-actions">
+        <button type="button" class="btn btn-primary" id="startingRetryBtn">RETRY NOW →</button>
+        <span class="state-meta tabular" id="startingCountdown">RETRYING IN 3S</span>
+      </div>
+    </section>
+
+    <!-- Fresh install / empty state -->
+    <section class="state-panel is-hidden" id="emptyState" aria-live="polite">
+      <div class="state-mark-wrap">
+        <img src="rotor.svg" alt="" width="28" height="28">
+      </div>
+      <div class="state-eyebrow">00 READY</div>
+      <h1 class="state-title">History starts now</h1>
+      <p class="state-body">
+        Send a request through Droid to populate API-equivalent spend, token breakdown, cache hit rate, model latency, and per-seat load balance.
+      </p>
+      <div class="state-actions">
+        <button type="button" class="btn btn-primary" id="emptyRefreshBtn">CHECK AGAIN →</button>
+        <span class="state-meta">LISTENING ON LOCALHOST:8317</span>
+      </div>
+    </section>
+
+    <!-- Hard error state (no cached data) -->
+    <section class="state-panel is-hidden" id="errorState" role="alert">
+      <div class="state-eyebrow is-err">ERR // DATA ENGINE</div>
+      <h1 class="state-title">Could not load usage telemetry</h1>
+      <p class="state-body" id="errorDetail">Unexpected error talking to Oh My CPA.</p>
+      <div class="state-actions">
+        <button type="button" class="btn btn-primary" id="errorRetryBtn">RETRY →</button>
+      </div>
+    </section>
+
+    <!-- 01 Summary KPI Strip -->
+    <section class="section" id="secSummary">
+      <div class="section-head">
+        <div class="eyebrow"><span class="eyebrow-idx">01</span> SUMMARY</div>
+        <div class="section-meta tabular" id="windowMeta"></div>
+      </div>
+      <div class="kpi-grid">
+        <div class="kpi-cell">
+          <div class="kpi-label">
+            <span>API-EQUIV SPEND</span>
+            <span class="kpi-delta tabular" id="kpiSpendDelta"></span>
+          </div>
+          <div class="kpi-value tabular" id="kpiSpend">—</div>
+          <div class="kpi-sub tabular" id="kpiSpendSub">AT UPSTREAM API RATES</div>
+        </div>
+
+        <div class="kpi-cell">
+          <div class="kpi-label">
+            <span>TOTAL TOKENS</span>
+            <span class="kpi-delta tabular" id="kpiTokensDelta"></span>
+          </div>
+          <div class="kpi-value tabular" id="kpiTokens">—</div>
+          <div class="kpi-sub tabular" id="kpiTokensSub">—</div>
+        </div>
+
+        <div class="kpi-cell">
+          <div class="kpi-label">
+            <span>CACHE HIT RATE</span>
+            <span class="kpi-delta tabular" id="kpiCacheTag">PROMPT</span>
+          </div>
+          <div class="kpi-value tabular" id="kpiCache">—</div>
+          <div class="kpi-sub tabular" id="kpiCacheSub">—</div>
+        </div>
+
+        <div class="kpi-cell">
+          <div class="kpi-label">
+            <span>REQUESTS</span>
+            <span class="kpi-delta tabular" id="kpiReqDelta"></span>
+          </div>
+          <div class="kpi-value tabular" id="kpiReq">—</div>
+          <div class="kpi-sub tabular" id="kpiReqSub">—</div>
+        </div>
+
+        <div class="kpi-cell">
+          <div class="kpi-label">
+            <span>SPEED · P50 TTFT</span>
+            <span class="kpi-delta tabular" id="kpiTps">—</span>
+          </div>
+          <div class="kpi-value tabular" id="kpiTtft">—</div>
+          <div class="kpi-sub tabular" id="kpiSpeedSub">—</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 02 Activity Chart + Token Anatomy -->
+    <section class="section" id="secActivity">
+      <div class="section-head">
+        <div class="eyebrow"><span class="eyebrow-idx">02</span> ACTIVITY &amp; TOKEN ANATOMY</div>
+        <div class="section-meta tabular" id="activityMeta"></div>
+      </div>
+      <div class="panel">
+        <div class="chart-toolbar">
+          <div class="chart-tabs" role="tablist" aria-label="Chart metric" id="chartTabs">
+            <button type="button" class="tab-btn is-active" data-metric="spend" role="tab" aria-selected="true">SPEND ($)</button>
+            <button type="button" class="tab-btn" data-metric="tokens" role="tab" aria-selected="false">TOKENS</button>
+            <button type="button" class="tab-btn" data-metric="requests" role="tab" aria-selected="false">REQUESTS</button>
+            <button type="button" class="tab-btn" data-metric="cache" role="tab" aria-selected="false">CACHE %</button>
+          </div>
+          <div class="chart-readout tabular" id="chartReadout"></div>
+        </div>
+        <div class="chart-canvas-wrap" id="chartWrap">
+          <svg class="chart-svg" id="activityChart" role="img" aria-label="Activity over time"></svg>
+        </div>
+        <div class="anatomy" id="tokenAnatomy">
+          <div class="anatomy-head">
+            <span class="anatomy-title">TOKEN COMPOSITION</span>
+            <span class="section-meta tabular" id="anatomyTotal"></span>
+          </div>
+          <div class="anatomy-bar" id="anatomyBar"></div>
+          <div class="anatomy-legend tabular" id="anatomyLegend"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 03 Quota Windows (from DroidProxy context.json) -->
+    <section class="section" id="secQuota">
+      <div class="section-head">
+        <div class="eyebrow"><span class="eyebrow-idx">03</span> QUOTA WINDOWS</div>
+        <div class="section-meta tabular" id="quotaMeta">LIVE SUBSCRIPTION HEADROOM</div>
+      </div>
+      <div class="quota-grid" id="quotaGrid"></div>
+    </section>
+
+    <!-- 04 Models Breakdown -->
+    <section class="section" id="secModels">
+      <div class="section-head">
+        <div class="eyebrow"><span class="eyebrow-idx">04</span> MODELS</div>
+        <div class="section-meta">CLICK A ROW TO FILTER REQUESTS</div>
+      </div>
+      <div class="panel">
+        <div class="table-wrap">
+          <table class="data-table" id="modelsTable">
+            <thead>
+              <tr>
+                <th class="is-sortable" data-sort="name">MODEL</th>
+                <th class="num is-sortable is-sorted" data-sort="cost">SPEND ($) ↓</th>
+                <th class="num is-sortable" data-sort="requests">REQS</th>
+                <th class="num is-sortable" data-sort="tokens">TOKENS</th>
+                <th class="num is-sortable" data-sort="cacheRate">CACHE</th>
+                <th class="num is-sortable" data-sort="ttft">TTFT</th>
+                <th class="num is-sortable" data-sort="latency">LATENCY</th>
+                <th class="num is-sortable" data-sort="tps">TOK/S</th>
+              </tr>
+            </thead>
+            <tbody id="modelsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 05 Providers & Per-Seat Load Balance -->
+    <section class="section" id="secSplit">
+      <div class="section-head">
+        <div class="eyebrow"><span class="eyebrow-idx">05</span> PROVIDERS &amp; SEAT LOAD BALANCE</div>
+        <div class="section-meta">MULTI-ACCOUNT TRAFFIC SPLIT</div>
+      </div>
+      <div class="split-grid">
+        <div class="panel">
+          <div class="panel-head">
+            <span class="panel-title">BY PROVIDER</span>
+            <span class="panel-sub tabular" id="providerCount"></span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>PROVIDER</th>
+                  <th class="num">SPEND</th>
+                  <th class="num">REQS</th>
+                  <th class="num">TOKENS</th>
+                  <th class="num">CACHE</th>
+                  <th class="num">ERR</th>
+                </tr>
+              </thead>
+              <tbody id="providersBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <span class="panel-title">BY ACCOUNT / SEAT</span>
+            <span class="panel-sub tabular" id="seatCount"></span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>SEAT</th>
+                  <th class="num">SHARE</th>
+                  <th class="num">REQS</th>
+                  <th class="num">SPEND</th>
+                  <th class="num">ERR</th>
+                </tr>
+              </thead>
+              <tbody id="seatsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 06 Recent Requests Feed -->
+    <section class="section" id="secFeed">
+      <div class="section-head">
+        <div class="eyebrow"><span class="eyebrow-idx">06</span> RECENT REQUESTS</div>
+        <div class="section-meta">CLICK ANY REQUEST FOR COST &amp; TOKEN BREAKDOWN</div>
+      </div>
+      <div class="panel">
+        <div class="feed-toolbar">
+          <div class="feed-filters">
+            <div class="seg" role="group" aria-label="Status filter" id="statusFilter">
+              <button type="button" class="seg-btn is-active" data-result="">ALL</button>
+              <button type="button" class="seg-btn" data-result="failed">FAILED</button>
+            </div>
+            <select class="select" id="providerSelect" aria-label="Filter by provider">
+              <option value="">ALL PROVIDERS</option>
+            </select>
+            <select class="select" id="modelSelect" aria-label="Filter by model">
+              <option value="">ALL MODELS</option>
+            </select>
+            <input type="search" class="input input-search" id="searchInput" placeholder="SEARCH MODEL, ID, SEAT..." aria-label="Search requests">
+            <span id="activeFilterChips"></span>
+          </div>
+          <div class="section-meta tabular" id="feedMeta"></div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>TIME</th>
+                <th>MODEL</th>
+                <th>SEAT</th>
+                <th class="num">TOKENS</th>
+                <th class="num">CACHE</th>
+                <th class="num">TTFT / TOTAL</th>
+                <th class="num">COST</th>
+                <th class="num">STATUS</th>
+              </tr>
+            </thead>
+            <tbody id="feedBody"></tbody>
+          </table>
+        </div>
+
+        <div class="feed-footer">
+          <span class="section-meta tabular" id="feedFooterMeta"></span>
+          <button type="button" class="btn btn-secondary is-hidden" id="loadMoreBtn">LOAD MORE →</button>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span id="footerEngine">LOCAL TELEMETRY · ZERO EXTERNAL REQUESTS</span>
+      <span>KEYS <span class="kbd">1</span><span class="kbd">2</span><span class="kbd">3</span> RANGE · <span class="kbd">R</span> REFRESH · <span class="kbd">ESC</span> CLOSE</span>
+    </footer>
+  </main>
+
+  <!-- Request Detail Drawer -->
+  <div class="drawer-backdrop" id="drawerBackdrop" aria-hidden="true">
+    <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+      <div class="drawer-head">
+        <div class="drawer-title-group">
+          <div class="eyebrow"><span class="eyebrow-idx">REQ</span> <span id="drawerIdLabel">#</span></div>
+          <div class="drawer-title" id="drawerTitle">Request Detail</div>
+        </div>
+        <button type="button" class="btn btn-secondary" id="drawerCloseBtn">CLOSE [ESC]</button>
+      </div>
+      <div class="drawer-body" id="drawerBody"></div>
+    </aside>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
