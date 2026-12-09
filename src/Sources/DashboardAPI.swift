@@ -96,17 +96,23 @@ enum DashboardAPI {
     }
 
     /// Checking the peer alone isn't enough for an API that adds credentials.
-    /// Allow navigations from the browser chrome and same-origin dashboard calls.
+    /// Only the static entry shell can be opened from another origin.
     static func permits(_ request: Request, loopback: Bool, port: UInt16) -> Bool {
         guard loopback, let host = request.headers["host"]?.lowercased(),
               ["127.0.0.1:\(port)", "localhost:\(port)"].contains(host) else { return false }
         let origin = "http://\(host)"
         if let supplied = request.headers["origin"], supplied != origin { return false }
-        if let site = request.headers["sec-fetch-site"], site != "same-origin", site != "none" { return false }
-        if let referer = request.headers["referer"], referer != origin, !referer.hasPrefix(origin + "/") {
-            return false
-        }
-        return true
+        let localSite = request.headers["sec-fetch-site"].map { $0 == "same-origin" || $0 == "none" } ?? true
+        let localReferer = request.headers["referer"].map { $0 == origin || $0.hasPrefix(origin + "/") } ?? true
+        if localSite && localReferer { return true }
+
+        let mode = request.headers["sec-fetch-mode"]
+        let destination = request.headers["sec-fetch-dest"]
+        let documentNavigation = mode == "navigate" && destination == "document"
+        let legacyNavigation = mode == nil && (destination == nil || destination == "document")
+        guard request.method == "GET", documentNavigation || legacyNavigation else { return false }
+        let entry = route(method: request.method, target: request.target)
+        return entry == .redirect || entry == .file(["index.html"])
     }
 
     static func route(method: String, target: String) -> Route {
