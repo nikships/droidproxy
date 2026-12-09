@@ -152,6 +152,30 @@ export function formatProviderName(provider) {
   return key.toUpperCase();
 }
 
+export function isEventUnpriced(ev) {
+  if (!ev) return true;
+  if (ev.pricing_status && ev.pricing_status !== "priced") return true;
+  if (ev.cost_usd == null) return true;
+  return false;
+}
+
+export function formatTokenCompositionTooltip(item) {
+  if (!item) return "";
+  const cacheRead = Math.max(0, item.cacheRead || 0);
+  const cacheWrite = Math.max(0, item.cacheCreation || 0);
+  const uncachedIn = Math.max(0, (item.input || 0) - cacheRead - cacheWrite);
+  const reasoning = Math.max(0, item.reasoning || 0);
+  const visibleOut = Math.max(0, (item.output || 0) - reasoning);
+  return [
+    `Tokens: ${formatInt(item.totalTokens || 0)}`,
+    `Uncached in: ${formatTokens(uncachedIn)}`,
+    `Cache read: ${formatTokens(cacheRead)}`,
+    `Cache write: ${formatTokens(cacheWrite)}`,
+    `Output: ${formatTokens(visibleOut)}`,
+    `Reasoning: ${formatTokens(reasoning)}`,
+  ].join(" · ");
+}
+
 // Build lookup table from context.json models array.
 export function buildModelCatalog(models = []) {
   const exact = new Map();
@@ -325,6 +349,7 @@ export function aggregateCube(cube) {
     ttftSum: 0,
     ttftCount: 0,
     costNanos: 0,
+    pricedRequests: 0,
     peakTpsMilli: 0,
     provider: "",
   });
@@ -350,6 +375,11 @@ export function aggregateCube(cube) {
     acc.ttftSum += row[col.ttft_sum_ms] || 0;
     acc.ttftCount += row[col.ttft_count] || 0;
     acc.costNanos += row[col.cost_nanos] || 0;
+    const priced =
+      (col.costed_requests != null ? row[col.costed_requests] : null) ??
+      (col.priced_requests != null ? row[col.priced_requests] : null) ??
+      0;
+    acc.pricedRequests += priced || 0;
     const peak = row[col.peak_tps_milli] || 0;
     if (peak > acc.peakTpsMilli) acc.peakTpsMilli = peak;
   };
@@ -360,7 +390,8 @@ export function aggregateCube(cube) {
     const credObj = dimCreds[row[col.credential]];
     const authIndex = (credObj && credObj.auth_index) || "";
 
-    add(modelsMap, modelId, row, providerId);
+    add(modelsMap, `${providerId}::${modelId}`, row, providerId);
+    modelsMap.get(`${providerId}::${modelId}`).modelId = modelId;
     add(providersMap, providerId, row, providerId);
     if (authIndex) {
       add(seatsMap, `${providerId}::${authIndex}`, row, providerId);
@@ -371,6 +402,8 @@ export function aggregateCube(cube) {
   const finalize = (item) => ({
     ...item,
     cost: item.costNanos / 1e9,
+    unpriced: item.requests > 0 && item.pricedRequests === 0,
+    partialPricing: item.pricedRequests > 0 && item.pricedRequests < item.requests,
     cacheRate: item.input > 0 ? (item.cacheRead / item.input) * 100 : 0,
     errorRate: item.requests > 0 ? (item.failures / item.requests) * 100 : 0,
     avgLatencyMs: item.requests > 0 ? item.latencySum / item.requests : 0,

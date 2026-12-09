@@ -17,14 +17,12 @@
           <span class="brand-sep">/</span>
           <span class="brand-sub">USAGE</span>
         </div>
-        <span class="brand-ver tabular" id="appVersion"></span>
       </div>
 
       <div class="topbar-controls">
-        <div class="live-pill" id="livePill" title="Live telemetry status">
+        <div class="live-status" id="liveStatus" aria-live="polite">
           <span class="live-dot is-idle" id="liveDot"></span>
-          <span id="liveLabel">CONNECTING</span>
-          <span class="live-updated tabular" id="liveUpdated"></span>
+          <span class="tabular" id="liveUpdated">CONNECTING</span>
         </div>
 
         <div class="seg" role="group" aria-label="Time range" id="rangeSwitch">
@@ -41,7 +39,15 @@
   </header>
 
   <main class="shell">
-    <!-- Inline warning / soft error strip (keeps existing data visible) -->
+    <!-- Persistent Not-Recording notice (when context.omc.recording === false; history stays readable) -->
+    <div class="notice is-hidden" id="recordingNotice" role="status">
+      <div class="notice-left">
+        <span class="notice-tag is-warn">NOT RECORDING</span>
+        <span class="notice-text">Not recording: DroidProxy's backend is disconnected. Existing history remains readable.</span>
+      </div>
+    </div>
+
+    <!-- Transient inline warning / soft error strip (keeps existing data visible) -->
     <div class="notice is-hidden" id="softNotice" role="status">
       <div class="notice-left">
         <span class="notice-tag is-err" id="softNoticeTag">ERR</span>
@@ -50,7 +56,31 @@
       <button type="button" class="btn btn-secondary" id="softNoticeRetry">RETRY →</button>
     </div>
 
-    <!-- Starting state (OMC 503) -->
+    <!-- 01 Quota Windows (FIRST: subscription headroom + reset times before starting work) -->
+    <section class="section" id="secQuota">
+      <div class="section-head">
+        <div class="eyebrow"><span class="eyebrow-idx">01</span> QUOTA WINDOWS</div>
+        <div class="section-meta tabular" id="quotaMeta"></div>
+      </div>
+      <div class="quota-grid" id="quotaGrid"></div>
+    </section>
+
+    <!-- Not installed state (context.omc.installed === false — never an endless Starting loop) -->
+    <section class="state-panel is-hidden" id="notInstalledState" aria-live="polite">
+      <div class="state-mark-wrap">
+        <img src="rotor.svg" alt="" width="28" height="28">
+      </div>
+      <div class="state-eyebrow">00 NOT INSTALLED</div>
+      <h1 class="state-title">The usage dashboard isn't installed</h1>
+      <p class="state-body">
+        The usage dashboard isn't installed. Open DroidProxy Settings to install it.
+      </p>
+      <div class="state-actions">
+        <button type="button" class="btn btn-primary" id="notInstalledCheckBtn">CHECK AGAIN →</button>
+      </div>
+    </section>
+
+    <!-- Starting state (OMC 503 while installed) -->
     <section class="state-panel is-hidden" id="startingState" aria-live="polite">
       <div class="state-mark-wrap">
         <img src="rotor.svg" alt="" width="28" height="28">
@@ -66,7 +96,7 @@
       </div>
     </section>
 
-    <!-- Fresh install / empty state -->
+    <!-- Fresh install / empty history state -->
     <section class="state-panel is-hidden" id="emptyState" aria-live="polite">
       <div class="state-mark-wrap">
         <img src="rotor.svg" alt="" width="28" height="28">
@@ -74,11 +104,27 @@
       <div class="state-eyebrow">00 READY</div>
       <h1 class="state-title">History starts now</h1>
       <p class="state-body">
-        Send a request through Droid to populate API-equivalent spend, token breakdown, cache hit rate, model latency, and per-seat load balance.
+        Connect an account in DroidProxy Settings, then send a request through a DroidProxy model.
       </p>
       <div class="state-actions">
         <button type="button" class="btn btn-primary" id="emptyRefreshBtn">CHECK AGAIN →</button>
-        <span class="state-meta">LISTENING ON LOCALHOST:8317</span>
+        <span class="state-meta">WAITING FOR FIRST REQUEST</span>
+      </div>
+    </section>
+
+    <!-- Empty selected time range (distinct from fresh history: earlier usage exists) -->
+    <section class="state-panel is-hidden" id="rangeEmptyState" aria-live="polite">
+      <div class="state-mark-wrap">
+        <img src="rotor.svg" alt="" width="28" height="28">
+      </div>
+      <div class="state-eyebrow">00 EMPTY RANGE</div>
+      <h1 class="state-title" id="rangeEmptyTitle">No requests in this time range</h1>
+      <p class="state-body" id="rangeEmptyBody">
+        Earlier usage is recorded, but nothing ran during this window.
+      </p>
+      <div class="state-actions" id="rangeEmptyActions">
+        <button type="button" class="btn btn-primary" data-jump-preset="7d">VIEW 7D →</button>
+        <button type="button" class="btn btn-secondary" data-jump-preset="30d">VIEW 30D →</button>
       </div>
     </section>
 
@@ -92,20 +138,20 @@
       </div>
     </section>
 
-    <!-- 01 Summary KPI Strip -->
+    <!-- 02 Summary KPI Strip -->
     <section class="section" id="secSummary">
       <div class="section-head">
-        <div class="eyebrow"><span class="eyebrow-idx">01</span> SUMMARY</div>
+        <div class="eyebrow"><span class="eyebrow-idx">02</span> SUMMARY</div>
         <div class="section-meta tabular" id="windowMeta"></div>
       </div>
       <div class="kpi-grid">
         <div class="kpi-cell">
           <div class="kpi-label">
-            <span>API-EQUIV SPEND</span>
+            <span>ESTIMATED API VALUE</span>
             <span class="kpi-delta tabular" id="kpiSpendDelta"></span>
           </div>
           <div class="kpi-value tabular" id="kpiSpend">—</div>
-          <div class="kpi-sub tabular" id="kpiSpendSub">AT UPSTREAM API RATES</div>
+          <div class="kpi-sub tabular" id="kpiSpendSub">What these tokens would cost at API prices · not a charge</div>
         </div>
 
         <div class="kpi-cell">
@@ -137,8 +183,8 @@
 
         <div class="kpi-cell">
           <div class="kpi-label">
-            <span>SPEED · P50 TTFT</span>
-            <span class="kpi-delta tabular" id="kpiTps">—</span>
+            <span id="kpiTtftLabel">TIME TO FIRST TOKEN</span>
+            <span class="kpi-delta tabular" id="kpiTps"></span>
           </div>
           <div class="kpi-value tabular" id="kpiTtft">—</div>
           <div class="kpi-sub tabular" id="kpiSpeedSub">—</div>
@@ -146,50 +192,30 @@
       </div>
     </section>
 
-    <!-- 02 Activity Chart + Token Anatomy -->
+    <!-- 03 Compact Activity Chart (Estimated API value + Requests) -->
     <section class="section" id="secActivity">
       <div class="section-head">
-        <div class="eyebrow"><span class="eyebrow-idx">02</span> ACTIVITY &amp; TOKEN ANATOMY</div>
-        <div class="section-meta tabular" id="activityMeta"></div>
+        <div class="eyebrow"><span class="eyebrow-idx">03</span> ACTIVITY</div>
       </div>
       <div class="panel">
         <div class="chart-toolbar">
           <div class="chart-tabs" role="tablist" aria-label="Chart metric" id="chartTabs">
-            <button type="button" class="tab-btn is-active" data-metric="spend" role="tab" aria-selected="true">SPEND ($)</button>
-            <button type="button" class="tab-btn" data-metric="tokens" role="tab" aria-selected="false">TOKENS</button>
+            <button type="button" class="tab-btn is-active" data-metric="spend" role="tab" aria-selected="true">EST. API VALUE ($)</button>
             <button type="button" class="tab-btn" data-metric="requests" role="tab" aria-selected="false">REQUESTS</button>
-            <button type="button" class="tab-btn" data-metric="cache" role="tab" aria-selected="false">CACHE %</button>
           </div>
           <div class="chart-readout tabular" id="chartReadout"></div>
         </div>
         <div class="chart-canvas-wrap" id="chartWrap">
           <svg class="chart-svg" id="activityChart" role="img" aria-label="Activity over time"></svg>
         </div>
-        <div class="anatomy" id="tokenAnatomy">
-          <div class="anatomy-head">
-            <span class="anatomy-title">TOKEN COMPOSITION</span>
-            <span class="section-meta tabular" id="anatomyTotal"></span>
-          </div>
-          <div class="anatomy-bar" id="anatomyBar"></div>
-          <div class="anatomy-legend tabular" id="anatomyLegend"></div>
-        </div>
       </div>
     </section>
 
-    <!-- 03 Quota Windows (from DroidProxy context.json) -->
-    <section class="section" id="secQuota">
-      <div class="section-head">
-        <div class="eyebrow"><span class="eyebrow-idx">03</span> QUOTA WINDOWS</div>
-        <div class="section-meta tabular" id="quotaMeta">LIVE SUBSCRIPTION HEADROOM</div>
-      </div>
-      <div class="quota-grid" id="quotaGrid"></div>
-    </section>
-
-    <!-- 04 Models Breakdown -->
+    <!-- 04 Models grouped by Provider -->
     <section class="section" id="secModels">
       <div class="section-head">
-        <div class="eyebrow"><span class="eyebrow-idx">04</span> MODELS</div>
-        <div class="section-meta">CLICK A ROW TO FILTER REQUESTS</div>
+        <div class="eyebrow"><span class="eyebrow-idx">04</span> MODELS BY PROVIDER</div>
+        <div class="section-meta" id="modelsMeta"></div>
       </div>
       <div class="panel">
         <div class="table-wrap">
@@ -197,11 +223,11 @@
             <thead>
               <tr>
                 <th class="is-sortable" data-sort="name">MODEL</th>
-                <th class="num is-sortable is-sorted" data-sort="cost">SPEND ($) ↓</th>
+                <th class="num is-sortable is-sorted" data-sort="cost">EST. API VALUE ↓</th>
                 <th class="num is-sortable" data-sort="requests">REQS</th>
                 <th class="num is-sortable" data-sort="tokens">TOKENS</th>
                 <th class="num is-sortable" data-sort="cacheRate">CACHE</th>
-                <th class="num is-sortable" data-sort="ttft">TTFT</th>
+                <th class="num is-sortable" data-sort="ttft" title="Time to first token">TTFT</th>
                 <th class="num is-sortable" data-sort="latency">LATENCY</th>
                 <th class="num is-sortable" data-sort="tps">TOK/S</th>
               </tr>
@@ -212,81 +238,53 @@
       </div>
     </section>
 
-    <!-- 05 Providers & Per-Seat Load Balance -->
-    <section class="section" id="secSplit">
+    <!-- 05 Multi-Account Split (only shown when a provider has >1 account) -->
+    <section class="section is-hidden" id="secAccounts">
       <div class="section-head">
-        <div class="eyebrow"><span class="eyebrow-idx">05</span> PROVIDERS &amp; SEAT LOAD BALANCE</div>
-        <div class="section-meta">MULTI-ACCOUNT TRAFFIC SPLIT</div>
+        <div class="eyebrow"><span class="eyebrow-idx">05</span> ACCOUNT SPLIT</div>
+        <div class="section-meta" id="accountSplitMeta">MULTI-ACCOUNT PROVIDERS</div>
       </div>
-      <div class="split-grid">
-        <div class="panel">
-          <div class="panel-head">
-            <span class="panel-title">BY PROVIDER</span>
-            <span class="panel-sub tabular" id="providerCount"></span>
-          </div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>PROVIDER</th>
-                  <th class="num">SPEND</th>
-                  <th class="num">REQS</th>
-                  <th class="num">TOKENS</th>
-                  <th class="num">CACHE</th>
-                  <th class="num">ERR</th>
-                </tr>
-              </thead>
-              <tbody id="providersBody"></tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="panel">
-          <div class="panel-head">
-            <span class="panel-title">BY ACCOUNT / SEAT</span>
-            <span class="panel-sub tabular" id="seatCount"></span>
-          </div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>SEAT</th>
-                  <th class="num">SHARE</th>
-                  <th class="num">REQS</th>
-                  <th class="num">SPEND</th>
-                  <th class="num">ERR</th>
-                </tr>
-              </thead>
-              <tbody id="seatsBody"></tbody>
-            </table>
-          </div>
+      <div class="panel">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>ACCOUNT</th>
+                <th class="num">SHARE</th>
+                <th class="num">REQS</th>
+                <th class="num">EST. API VALUE</th>
+                <th class="num">ERR</th>
+              </tr>
+            </thead>
+            <tbody id="seatsBody"></tbody>
+          </table>
         </div>
       </div>
     </section>
 
-    <!-- 06 Recent Requests Feed -->
+    <!-- 05/06 Recent Requests Feed (~15 rows + Load more) -->
     <section class="section" id="secFeed">
       <div class="section-head">
-        <div class="eyebrow"><span class="eyebrow-idx">06</span> RECENT REQUESTS</div>
-        <div class="section-meta">CLICK ANY REQUEST FOR COST &amp; TOKEN BREAKDOWN</div>
+        <div class="eyebrow"><span class="eyebrow-idx" id="feedSectionIdx">06</span> RECENT REQUESTS</div>
       </div>
       <div class="panel">
         <div class="feed-toolbar">
           <div class="feed-filters">
             <div class="seg" role="group" aria-label="Status filter" id="statusFilter">
-              <button type="button" class="seg-btn is-active" data-result="">ALL</button>
-              <button type="button" class="seg-btn" data-result="failed">FAILED</button>
+              <button type="button" class="seg-btn is-active" data-result="" aria-pressed="true">ALL</button>
+              <button type="button" class="seg-btn" data-result="failed" aria-pressed="false">FAILED</button>
             </div>
-            <select class="select" id="providerSelect" aria-label="Filter by provider">
-              <option value="">ALL PROVIDERS</option>
-            </select>
             <select class="select" id="modelSelect" aria-label="Filter by model">
               <option value="">ALL MODELS</option>
             </select>
-            <input type="search" class="input input-search" id="searchInput" placeholder="SEARCH MODEL, ID, SEAT..." aria-label="Search requests">
-            <span id="activeFilterChips"></span>
+            <div class="compact-filter">
+              <select class="select select-compact" id="scopeSelect" aria-label="Filter by provider or account">
+                <option value="">ALL PROVIDERS / ACCOUNTS</option>
+              </select>
+              <input type="search" class="input input-search" id="searchInput" placeholder="SEARCH ID, MODEL, ACCOUNT..." aria-label="Search requests">
+            </div>
+            <button type="button" class="btn btn-quiet is-hidden" id="clearFiltersBtn">CLEAR</button>
           </div>
-          <div class="section-meta tabular" id="feedMeta"></div>
         </div>
 
         <div class="table-wrap">
@@ -295,11 +293,11 @@
               <tr>
                 <th>TIME</th>
                 <th>MODEL</th>
-                <th>SEAT</th>
+                <th>ACCOUNT</th>
                 <th class="num">TOKENS</th>
                 <th class="num">CACHE</th>
-                <th class="num">TTFT / TOTAL</th>
-                <th class="num">COST</th>
+                <th class="num" title="Time to first token / Total latency">TTFT / TOTAL</th>
+                <th class="num">EST. VALUE</th>
                 <th class="num">STATUS</th>
               </tr>
             </thead>
@@ -315,14 +313,17 @@
     </section>
 
     <footer class="footer">
-      <span id="footerEngine">LOCAL TELEMETRY · ZERO EXTERNAL REQUESTS</span>
-      <span>KEYS <span class="kbd">1</span><span class="kbd">2</span><span class="kbd">3</span> RANGE · <span class="kbd">R</span> REFRESH · <span class="kbd">ESC</span> CLOSE</span>
+      <span class="footer-note" id="footerFootnote">Grok and GitHub Copilot requests bypass DroidProxy's backend and aren't recorded.</span>
+      <span class="footer-meta">
+        <span id="footerVersion"></span>
+        <span>KEYS <span class="kbd">1</span><span class="kbd">2</span><span class="kbd">3</span> RANGE · <span class="kbd">R</span> REFRESH · <span class="kbd">ESC</span> CLOSE</span>
+      </span>
     </footer>
   </main>
 
-  <!-- Request Detail Drawer -->
-  <div class="drawer-backdrop" id="drawerBackdrop" aria-hidden="true">
-    <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+  <!-- Request Detail Drawer (hidden & inert when closed for keyboard/AT accessibility) -->
+  <div class="drawer-backdrop" id="drawerBackdrop" hidden inert>
+    <aside class="drawer" id="drawerPanel" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
       <div class="drawer-head">
         <div class="drawer-title-group">
           <div class="eyebrow"><span class="eyebrow-idx">REQ</span> <span id="drawerIdLabel">#</span></div>

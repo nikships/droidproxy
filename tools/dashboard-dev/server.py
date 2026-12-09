@@ -2,20 +2,26 @@
 """
 Local development server for the DroidProxy Usage Dashboard.
 
-Mirrors the exact ThinkingProxy routes under /droidproxy/dashboard/:
-  - GET  /droidproxy/dashboard/            -> src/Sources/Resources/dashboard/index.html
-  - GET  /droidproxy/dashboard/<file>      -> static asset from Resources/dashboard/
-  - ANY  /droidproxy/dashboard/api/<rest>  -> proxies to OMC with server-side omc_session cookie
+Mirrors ThinkingProxy's /droidproxy/dashboard/ contract:
+  - GET  /droidproxy/dashboard/             -> src/Sources/Resources/dashboard/index.html
+  - GET  /droidproxy/dashboard/<file>       -> static asset from Resources/dashboard/
+  - ANY  /droidproxy/dashboard/api/<rest>   -> proxies to OMC with server-side omc_session cookie
   - GET  /droidproxy/dashboard/context.json -> sample DroidProxy context + /droidproxy/usage shape
-  - GET  /droidproxy/dashboard/console     -> 302 redirect to OMC console with omc_session cookie
+  - GET  /droidproxy/dashboard/console      -> 302 redirect to OMC console with omc_session cookie
 
-Dev-only simulation helpers (not shipped):
-  - Pass --state normal|starting|empty|error, OR
-  - Call POST/GET /__dev/state?mode=normal|starting|empty|error at runtime to test UI states.
+Dev-only simulation modes (via --state or GET /__dev/state?mode=...):
+  - normal        : normal live OMC data + realistic quota windows (incl. Mistral PAYG + unavailable)
+  - not_installed : context.omc.installed=false, API returns 503
+  - starting      : context.omc.installed=true, running=false, API returns 503
+  - not_recording : context.omc.recording=false, history still readable
+  - empty         : fresh install (0 requests, coverage.has_usage=false)
+  - range_empty   : 0 requests in current window, coverage.has_usage=true
+  - error         : API returns 500
 
 Usage:
   python3 tools/dashboard-dev/server.py --port 8399 --omc-port 18420
-  # or: uv run tools/dashboard-dev/server.py
+  # or with password auth (non-demo OMC):
+  python3 tools/dashboard-dev/server.py --port 8399 --omc-port 18420 --password dev-secret
 """
 
 from __future__ import annotations
@@ -30,7 +36,6 @@ import posixpath
 import sys
 import threading
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -40,11 +45,21 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DASHBOARD_DIR = REPO_ROOT / "src" / "Sources" / "Resources" / "dashboard"
 
+VALID_MODES = (
+    "normal",
+    "not_installed",
+    "starting",
+    "not_recording",
+    "empty",
+    "range_empty",
+    "error",
+)
+
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
-    ".js": "application/javascript; charset=utf-8",
-    ".mjs": "application/javascript; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
     ".svg": "image/svg+xml",
     ".png": "image/png",
     ".woff2": "font/woff2",
@@ -52,32 +67,32 @@ CONTENT_TYPES = {
 }
 
 CATALOG_MODELS = [
-    {"id": "claude-fable-5-2", "name": "DroidProxy: Fable 5.2", "provider": "claude"},
-    {"id": "claude-fable-5.2", "name": "DroidProxy: Fable 5.2", "provider": "claude"},
-    {"id": "claude-opus-5-5", "name": "DroidProxy: Opus 5.5", "provider": "claude"},
-    {"id": "claude-opus-5.5", "name": "DroidProxy: Opus 5.5", "provider": "claude"},
-    {"id": "claude-sonnet-5-5", "name": "DroidProxy: Sonnet 5.5", "provider": "claude"},
-    {"id": "claude-sonnet-5.5", "name": "DroidProxy: Sonnet 5.5", "provider": "claude"},
-    {"id": "claude-haiku-5-5", "name": "DroidProxy: Haiku 5.5", "provider": "claude"},
-    {"id": "gpt-6.2-astra", "name": "DroidProxy: GPT 6.2 Astra", "provider": "codex"},
-    {"id": "gpt-6.2-sol", "name": "DroidProxy: GPT 6.2 Sol", "provider": "codex"},
-    {"id": "gpt-6.1-terra", "name": "DroidProxy: GPT 6.1 Terra", "provider": "codex"},
-    {"id": "gpt-6-luna", "name": "DroidProxy: GPT 6 Luna", "provider": "codex"},
-    {"id": "gemini-3.8-flash-high", "name": "DroidProxy: Antigravity: Gemini 3.8 Flash (High)", "provider": "antigravity"},
-    {"id": "gemini-4-argon-high", "name": "DroidProxy: Antigravity: Gemini 4 Argon", "provider": "antigravity"},
-    {"id": "gemini-4-carbon-high", "name": "DroidProxy: Antigravity: Gemini 4 Carbon", "provider": "antigravity"},
-    {"id": "gemini-4-hydrogen-xhigh", "name": "DroidProxy: Antigravity: Gemini 4 Hydrogen", "provider": "antigravity"},
-    {"id": "gemini-4-hydrogen", "name": "DroidProxy: Antigravity: Gemini 4 Hydrogen", "provider": "antigravity"},
-    {"id": "gemini-4-neon-xhigh", "name": "DroidProxy: Antigravity: Gemini 4 Neon", "provider": "antigravity"},
-    {"id": "ag-c55s-high", "name": "DroidProxy: Antigravity: Claude Sonnet 5.5 (High)", "provider": "antigravity"},
-    {"id": "ag-c55o-high", "name": "DroidProxy: Antigravity: Claude Opus 5.5 (High)", "provider": "antigravity"},
-    {"id": "grok-4.7", "name": "DroidProxy: Grok 4.7", "provider": "grok"},
-    {"id": "grok-4.7-build-fast", "name": "DroidProxy: Grok 4.7 Fast", "provider": "grok"},
-    {"id": "mistral-large-4", "name": "DroidProxy: Mistral Large 4", "provider": "mistral"},
-    {"id": "mistral-medium-3-5", "name": "DroidProxy: Mistral Medium 3.5", "provider": "mistral"},
-    {"id": "zai-glm-5-3", "name": "DroidProxy: GLM 5.3 (Mistral)", "provider": "mistral"},
-    {"id": "zai-glm-5-3-flash", "name": "DroidProxy: GLM 5.3 Flash (Mistral)", "provider": "mistral"},
-    {"id": "glm-5.3-flash", "name": "DroidProxy: GLM 5.3 Flash (Mistral)", "provider": "mistral"},
+    {"id": "claude-fable-5-2", "name": "Fable 5.2", "provider": "claude"},
+    {"id": "claude-fable-5.2", "name": "Fable 5.2", "provider": "claude"},
+    {"id": "claude-opus-5-5", "name": "Opus 5.5", "provider": "claude"},
+    {"id": "claude-opus-5.5", "name": "Opus 5.5", "provider": "claude"},
+    {"id": "claude-sonnet-5-5", "name": "Sonnet 5.5", "provider": "claude"},
+    {"id": "claude-sonnet-5.5", "name": "Sonnet 5.5", "provider": "claude"},
+    {"id": "claude-haiku-5-5", "name": "Haiku 5.5", "provider": "claude"},
+    {"id": "gpt-6.2-astra", "name": "GPT 6.2 Astra", "provider": "codex"},
+    {"id": "gpt-6.2-sol", "name": "GPT 6.2 Sol", "provider": "codex"},
+    {"id": "gpt-6.1-terra", "name": "GPT 6.1 Terra", "provider": "codex"},
+    {"id": "gpt-6-luna", "name": "GPT 6 Luna", "provider": "codex"},
+    {"id": "gemini-3.8-flash-high", "name": "Gemini 3.8 Flash (High)", "provider": "antigravity"},
+    {"id": "gemini-4-argon-high", "name": "Gemini 4 Argon", "provider": "antigravity"},
+    {"id": "gemini-4-carbon-high", "name": "Gemini 4 Carbon", "provider": "antigravity"},
+    {"id": "gemini-4-hydrogen-xhigh", "name": "Gemini 4 Hydrogen", "provider": "antigravity"},
+    {"id": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen", "provider": "antigravity"},
+    {"id": "gemini-4-neon-xhigh", "name": "Gemini 4 Neon", "provider": "antigravity"},
+    {"id": "ag-c55s-high", "name": "Claude Sonnet 5.5 (High)", "provider": "antigravity"},
+    {"id": "ag-c55o-high", "name": "Claude Opus 5.5 (High)", "provider": "antigravity"},
+    {"id": "grok-4.7", "name": "Grok 4.7", "provider": "grok"},
+    {"id": "grok-4.7-build-fast", "name": "Grok 4.7 Fast", "provider": "grok"},
+    {"id": "mistral-large-4", "name": "Mistral Large 4", "provider": "mistral"},
+    {"id": "mistral-medium-3-5", "name": "Mistral Medium 3.5", "provider": "mistral"},
+    {"id": "zai-glm-5-3", "name": "GLM 5.3 (Mistral)", "provider": "mistral"},
+    {"id": "zai-glm-5-3-flash", "name": "GLM 5.3 Flash (Mistral)", "provider": "mistral"},
+    {"id": "glm-5.3-flash", "name": "GLM 5.3 Flash (Mistral)", "provider": "mistral"},
 ]
 
 SAMPLE_ACCOUNTS = [
@@ -144,17 +159,21 @@ def iso_utc(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def build_context(omc_running: bool) -> dict:
+def build_context(mode: str) -> dict:
     now = datetime.now(timezone.utc)
-    def win(name: str, used: float, delta_seconds: int) -> dict:
+
+    def win(name: str, used: float, delta_seconds: int, overage_billed: bool = False) -> dict:
         reset_dt = now + timedelta(seconds=delta_seconds)
-        return {
+        obj = {
             "name": name,
             "used_percent": round(used, 1),
             "remaining_percent": round(max(0.0, 100.0 - used), 1),
             "resets_at": iso_utc(reset_dt),
             "resets_in_seconds": delta_seconds,
         }
+        if overage_billed:
+            obj["overage_billed"] = True
+        return obj
 
     usage = {
         "generated_at": iso_utc(now),
@@ -194,35 +213,39 @@ def build_context(omc_running: bool) -> dict:
                 "as_of": iso_utc(now - timedelta(seconds=14)),
             },
             {
-                "provider": "grok",
-                "account": "research@acme-labs.example",
-                "id": "xai-grok.json",
-                "windows": [
-                    win("Weekly", 22.8, 5 * 86400 + 4 * 3600),
-                ],
-                "error": None,
-                "as_of": iso_utc(now - timedelta(seconds=19)),
-            },
-            {
                 "provider": "mistral",
                 "account": "ops@acme-labs.example",
                 "id": "mistral-org-primary",
                 "windows": [
-                    win("Monthly (Vibe)", 18.4, 18 * 86400),
-                    win("Monthly (API)", 4.2, 18 * 86400),
+                    # Pay-as-you-go overage past 100%: must NOT look blocked (S7)
+                    win("Monthly (Vibe)", 108.4, 18 * 86400, overage_billed=True),
+                    win("Monthly (API)", 14.2, 18 * 86400, overage_billed=True),
                 ],
                 "error": None,
                 "as_of": iso_utc(now - timedelta(seconds=95)),
             },
+            {
+                "provider": "grok",
+                "account": "research@acme-labs.example",
+                "id": "xai-grok.json",
+                "windows": [],
+                "error": "Could not refresh SuperGrok billing window",
+                "as_of": iso_utc(now - timedelta(seconds=19)),
+            },
         ],
     }
+
+    installed = mode != "not_installed"
+    running = mode not in ("not_installed", "starting")
+    recording = False if mode == "not_recording" else True
 
     return {
         "version": "1.8.242",
         "omc": {
-            "installed": True,
-            "running": omc_running,
-            "version": "0.4.25",
+            "installed": installed,
+            "running": running,
+            "recording": recording,
+            "version": "0.4.25" if installed else None,
             "consoleURL": "/droidproxy/dashboard/console",
         },
         "models": CATALOG_MODELS,
@@ -231,16 +254,17 @@ def build_context(omc_running: bool) -> dict:
     }
 
 
-def empty_omc_response(path: str, query: str) -> dict | None:
+def empty_omc_response(path: str, query: str, has_usage: bool) -> dict | None:
     now_ms = int(time.time() * 1000)
     qs = urllib.parse.parse_qs(query)
     preset = (qs.get("preset") or ["7d"])[0]
+    dur = {"24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}.get(preset, 7 * 86400)
     window = {
         "preset": preset,
-        "from": now_ms - 7 * 86400 * 1000,
+        "from": now_ms - dur * 1000,
         "to": now_ms,
         "bucket_ms": 21600000,
-        "minutes": 10080,
+        "minutes": dur // 60,
         "complete": True,
         "open_end": False,
     }
@@ -251,7 +275,7 @@ def empty_omc_response(path: str, query: str) -> dict | None:
             "tokens": {"total": 0, "input": 0, "output": 0, "reasoning": 0, "cached": 0, "cache_read": 0, "cache_creation": 0, "series": []},
             "metrics": {"rpm": 0, "tpm": 0, "cache_rate": 0, "cost": 0, "cost_nanos": 0, "costed_requests": 0, "cost_source": "estimated", "cost_note": "", "avg_latency_ms": 0, "avg_ttft_ms": 0},
             "comparison": {"requests": 0, "tokens": 0, "cost_nanos": 0},
-            "coverage": {"rollup_requests": 0, "detail_requests": 0, "pending_inbox": 0, "has_usage": False},
+            "coverage": {"rollup_requests": 0, "detail_requests": 0, "pending_inbox": 0, "has_usage": has_usage},
             "partial_errors": [],
         }
     if path == "/api/v1/management/insights/cube":
@@ -275,7 +299,7 @@ def empty_omc_response(path: str, query: str) -> dict | None:
             "failure_groups": [],
         }
     if path == "/api/v1/usage/events":
-        return {"window": window, "items": [], "next_cursor": "", "has_more": False, "limit": 30, "arrived_count": 0}
+        return {"window": window, "items": [], "next_cursor": "", "has_more": False, "limit": 15, "arrived_count": 0}
     if path == "/api/v1/management/identity-directory":
         return {"providers": [], "credentials": [], "archived_credentials": []}
     return None
@@ -364,7 +388,7 @@ def make_handler(state: DevServerState):
 
             if path == "/__dev/state":
                 qs = urllib.parse.parse_qs(parsed.query)
-                if "mode" in qs and qs["mode"][0] in ("normal", "starting", "empty", "error"):
+                if "mode" in qs and qs["mode"][0] in VALID_MODES:
                     state.mode = qs["mode"][0]
                 self.send_json(200, {"mode": state.mode})
                 return
@@ -377,10 +401,13 @@ def make_handler(state: DevServerState):
                 return
 
             if path == "/droidproxy/dashboard/context.json":
-                self.send_json(200, build_context(omc_running=(state.mode != "starting")))
+                self.send_json(200, build_context(state.mode))
                 return
 
             if path == "/droidproxy/dashboard/console":
+                if state.mode in ("not_installed", "starting"):
+                    self.send_json(503, {"error": "Oh My CPA isn't ready to open its console. Try again shortly."})
+                    return
                 try:
                     cookie = state.session.get_cookie()
                 except Exception as exc:
@@ -428,19 +455,22 @@ def make_handler(state: DevServerState):
             self.wfile.write(data)
 
         def _proxy_api(self, upstream_path: str, query: str):
+            if state.mode == "not_installed":
+                self.send_json(503, {"error": "Oh My CPA isn't ready. Install it in Settings or try again shortly."})
+                return
             if state.mode == "starting":
                 self.send_json(503, {"error": "Oh My CPA is starting up. Retrying automatically."})
                 return
             if state.mode == "error":
                 self.send_json(500, {"error": "Simulated database query error (dev mode)."})
                 return
-            if state.mode == "empty":
+            if state.mode in ("empty", "range_empty"):
                 if upstream_path == "/api/v1/usage/live":
                     self.send_response(204)
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                     return
-                payload = empty_omc_response(upstream_path, query)
+                payload = empty_omc_response(upstream_path, query, has_usage=(state.mode == "range_empty"))
                 if payload is not None:
                     self.send_json(200, payload)
                     return
@@ -521,7 +551,7 @@ def main():
     parser.add_argument("--omc-host", default="127.0.0.1")
     parser.add_argument("--omc-port", type=int, default=18420)
     parser.add_argument("--password", default=None, help="OMC management key (omit for demo mode)")
-    parser.add_argument("--state", default="normal", choices=["normal", "starting", "empty", "error"])
+    parser.add_argument("--state", default="normal", choices=VALID_MODES)
     args = parser.parse_args()
 
     state = DevServerState(args.omc_host, args.omc_port, args.password, args.state)
