@@ -49,6 +49,53 @@ final class DashboardAPITests: XCTestCase {
         }
     }
 
+    private func permitsNavigation(_ suffix: String, _ headers: [String], method: String = "GET",
+                                   host: String = "127.0.0.1:8317", loopback: Bool = true) throws -> Bool {
+        let lines = ["\(method) \(prefix)\(suffix) HTTP/1.1", "Host: \(host)"] + headers + ["", ""]
+        let request = try XCTUnwrap(DashboardAPI.parse(Data(lines.joined(separator: "\r\n").utf8)))
+        return DashboardAPI.permits(request, loopback: loopback, port: 8317)
+    }
+
+    func testAllowsTopLevelEntryNavigationFromAnotherOrigin() throws {
+        XCTAssertTrue(try permitsNavigation("/", ["Sec-Fetch-Site: cross-site", "Sec-Fetch-Mode: navigate",
+                                                  "Sec-Fetch-User: ?1", "Sec-Fetch-Dest: document"]))
+        for suffix in ["", "/", "/index.html"] {
+            for (site, referer) in [("cross-site", "https://example.org/"), ("same-site", "http://127.0.0.1:8320/")] {
+                let headers = ["Sec-Fetch-Mode: navigate", "Sec-Fetch-Dest: document", "Sec-Fetch-User: ?1",
+                               "Sec-Fetch-Site: \(site)", "Referer: \(referer)"]
+                XCTAssertTrue(try permitsNavigation(suffix, headers), "\(site) \(prefix)\(suffix)")
+            }
+        }
+        XCTAssertTrue(try permitsNavigation("/", ["Referer: https://example.org/"], host: "localhost:8317"))
+    }
+
+    func testEntryExceptionPreservesLoopbackHostOriginAndNavigationChecks() throws {
+        let navigation = ["Sec-Fetch-Mode: navigate", "Sec-Fetch-Dest: document", "Sec-Fetch-Site: cross-site"]
+        XCTAssertFalse(try permitsNavigation("/", navigation, loopback: false))
+        XCTAssertFalse(try permitsNavigation("/", navigation, host: "example.org:8317"))
+        XCTAssertFalse(try permitsNavigation("/", navigation + ["Origin: https://example.org"]))
+        XCTAssertFalse(try permitsNavigation("/", navigation, method: "POST"))
+        for metadata in [["Sec-Fetch-Mode: cors", "Sec-Fetch-Dest: empty"],
+                         ["Sec-Fetch-Mode: no-cors", "Sec-Fetch-Dest: empty"],
+                         ["Sec-Fetch-Mode: navigate", "Sec-Fetch-Dest: iframe"],
+                         ["Sec-Fetch-Mode: navigate"],
+                         ["Sec-Fetch-Dest: iframe"]] {
+            XCTAssertFalse(try permitsNavigation("/", metadata + ["Sec-Fetch-Site: cross-site"]), "\(metadata)")
+        }
+        XCTAssertFalse(try permitsNavigation("/", ["Sec-Fetch-Mode: cors", "Referer: https://example.org/"]))
+    }
+
+    func testForeignNavigationAndFetchRemainBlockedOutsideEntryRoutes() throws {
+        for suffix in ["/context.json", "/console", "/api/healthz", "/app.js"] {
+            for metadata in [["Sec-Fetch-Mode: navigate", "Sec-Fetch-Dest: document"],
+                             ["Sec-Fetch-Mode: cors", "Sec-Fetch-Dest: empty"]] {
+                XCTAssertFalse(try permitsNavigation(suffix, metadata + ["Sec-Fetch-Site: cross-site"]),
+                               "\(prefix)\(suffix) \(metadata)")
+            }
+            XCTAssertFalse(try permitsNavigation(suffix, ["Referer: https://example.org/"]))
+        }
+    }
+
     func testProxyRequestKeepsBinaryBodyAndUsesOnlyServerCredentials() throws {
         var raw = Data("""
             PUT \(prefix)/api/example?x=%2B HTTP/1.1\r

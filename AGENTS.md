@@ -120,7 +120,7 @@ Settings' Oh My CPA button installs the verified native arm64 engine on demand a
 
 `ServerManager` passes the generated management key to CLIProxyAPI as `MANAGEMENT_PASSWORD` while the engine is installed. A backend restart applies key changes; engine updates do not restart the backend when the key is unchanged. This environment variable also enables CLIProxyAPI's built-in management panel and allows remote management if the backend is configured to listen off-loopback. It does not replace the saved remote-management secret.
 
-Dashboard routes require a loopback peer, local `Host`, and same-origin browser requests (or direct navigation). The engine cookie is attached server-side, never put on the clipboard.
+Dashboard routes require a loopback peer and local `Host` and reject foreign `Origin` headers. Only top-level GET navigations to the static entry shell or its redirect may come from other sites; all other routes keep the same-origin checks. The engine cookie is attached server-side, never put on the clipboard.
 
 | Route under `/droidproxy/dashboard` | Behavior |
 | --- | --- |
