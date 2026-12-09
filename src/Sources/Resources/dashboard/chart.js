@@ -1,11 +1,10 @@
-// Crisp hand-rolled SVG time-series chart in Factory dark style.
-// Flat fills, 1px hairline gridlines, Factory orange active series, zero gradients/glows.
+// Compact hand-rolled SVG activity chart in Factory dark style.
+// Modes: "spend" (Estimated API value $) and "requests" (with failure ticks).
 
 import {
   formatUSD,
   formatTokens,
   formatInt,
-  formatPercent,
   formatShortTimestamp,
   escapeHtml,
 } from "./format.js";
@@ -21,8 +20,7 @@ function el(tag, attrs = {}, text = null) {
   return node;
 }
 
-function niceMax(val, isPercent = false) {
-  if (isPercent) return 100;
+function niceMax(val) {
   if (!Number.isFinite(val) || val <= 0) return 1;
   const exp = Math.pow(10, Math.floor(Math.log10(val)));
   const frac = val / exp;
@@ -43,6 +41,7 @@ export class ActivityChart {
     this.series = [];
     this.metric = "spend";
     this.preset = "7d";
+    this.allUnpriced = false;
     this.hoverIdx = -1;
 
     this._onPointerMove = this._onPointerMove.bind(this);
@@ -54,92 +53,72 @@ export class ActivityChart {
     this._ro.observe(this.svg.parentElement);
   }
 
-  setData(series, preset) {
+  setData(series, preset, { allUnpriced = false } = {}) {
     this.series = Array.isArray(series) ? series : [];
     this.preset = preset || "7d";
+    this.allUnpriced = Boolean(allUnpriced);
     this.hoverIdx = -1;
     this.render();
   }
 
   setMetric(metric) {
-    this.metric = metric;
+    this.metric = metric === "requests" ? "requests" : "spend";
     this.hoverIdx = -1;
     this.render();
   }
 
   _valueOf(point) {
     if (!point) return 0;
-    switch (this.metric) {
-      case "spend":
-        return (point.cost_nanos || 0) / 1e9;
-      case "tokens":
-        return point.tokens || 0;
-      case "requests":
-        return point.v || 0;
-      case "cache":
-        return point.v > 0 || point.tokens > 0 ? point.cache_rate || 0 : null;
-      default:
-        return 0;
-    }
+    return this.metric === "requests" ? (point.v || 0) : (point.cost_nanos || 0) / 1e9;
   }
 
   _formatY(val) {
-    switch (this.metric) {
-      case "spend":
-        if (val === 0) return "$0";
-        if (Math.abs(val - Math.round(val)) < 1e-6) return `$${Math.round(val)}`;
-        return val >= 10 ? `$${Math.round(val)}` : `$${val.toFixed(val < 1 ? 2 : 1)}`;
-      case "tokens":
-        return val === 0 ? "0" : formatTokens(val);
-      case "requests":
-        return formatInt(val);
-      case "cache":
-        return `${Math.round(val)}%`;
-      default:
-        return String(val);
-    }
+    if (this.metric === "requests") return formatInt(val);
+    if (val === 0) return "$0";
+    if (Math.abs(val - Math.round(val)) < 1e-6) return `$${Math.round(val)}`;
+    return val >= 10 ? `$${Math.round(val)}` : `$${val.toFixed(val < 1 ? 2 : 1)}`;
   }
 
   _renderReadout(idx) {
     if (!this.readout) return;
     if (idx < 0 || idx >= this.series.length) {
       if (!this.series.length) {
-        this.readout.innerHTML = `<span class="section-meta">NO DATA IN WINDOW</span>`;
+        this.readout.innerHTML = "";
         return;
       }
-      const totalSpend = this.series.reduce((s, p) => s + (p.cost_nanos || 0) / 1e9, 0);
+      if (this.metric === "spend" && this.allUnpriced) {
+        this.readout.innerHTML = `<span class="section-meta">UNPRICED MODELS IN THIS WINDOW</span>`;
+        return;
+      }
       const peak = this.series.reduce((m, p) => Math.max(m, this._valueOf(p) || 0), 0);
-      const peakLabel =
-        this.metric === "spend"
-          ? formatUSD(peak)
-          : this.metric === "tokens"
-            ? formatTokens(peak)
-            : this.metric === "cache"
-              ? formatPercent(peak)
-              : `${formatInt(peak)} REQS`;
-      this.readout.innerHTML =
-        `<span>HOVER CHART TO INSPECT BUCKET</span>` +
-        `<span>PEAK <strong class="r-accent">${escapeHtml(peakLabel)}</strong></span>` +
-        `<span>WINDOW <strong>${escapeHtml(formatUSD(totalSpend))}</strong></span>`;
+      const totalVal = this.series.reduce((s, p) => s + (this._valueOf(p) || 0), 0);
+      if (this.metric === "requests") {
+        this.readout.innerHTML =
+          `<span>PEAK <strong>${escapeHtml(formatInt(peak))}</strong></span>` +
+          `<span>TOTAL <strong>${escapeHtml(formatInt(totalVal))}</strong></span>`;
+      } else {
+        this.readout.innerHTML =
+          `<span>PEAK <strong class="r-accent">${escapeHtml(formatUSD(peak))}</strong></span>` +
+          `<span>WINDOW <strong>${escapeHtml(formatUSD(totalVal))}</strong></span>`;
+      }
       return;
     }
 
     const p = this.series[idx];
     const ts = formatShortTimestamp(p.t, this.preset);
-    const spend = formatUSD((p.cost_nanos || 0) / 1e9, { precise: true });
-    const toks = formatTokens(p.tokens || 0);
+    const spendVal = (p.cost_nanos || 0) / 1e9;
+    const spend = this.allUnpriced && spendVal === 0 ? "Unpriced" : formatUSD(spendVal, { precise: true });
     const reqs = formatInt(p.v || 0);
     const fails = p.f || 0;
-    const cache = formatPercent(p.cache_rate || 0);
+    const toks = formatTokens(p.tokens || 0);
 
     this.readout.innerHTML =
       `<span><strong>${escapeHtml(ts)}</strong></span>` +
-      `<span>SPEND <strong class="${this.metric === "spend" ? "r-accent" : ""}">${escapeHtml(spend)}</strong></span>` +
-      `<span>TOKENS <strong class="${this.metric === "tokens" ? "r-accent" : ""}">${escapeHtml(toks)}</strong></span>` +
+      `<span>EST. VALUE <strong class="${this.metric === "spend" ? "r-accent" : ""}">${escapeHtml(spend)}</strong></span>` +
       `<span>REQS <strong class="${this.metric === "requests" ? "r-accent" : ""}">${escapeHtml(reqs)}</strong>` +
       (fails > 0 ? ` <span class="r-err">(${escapeHtml(formatInt(fails))} ERR)</span>` : "") +
       `</span>` +
-      `<span>CACHE <strong class="${this.metric === "cache" ? "r-accent" : ""}">${escapeHtml(cache)}</strong></span>`;
+      `<span>TOKENS <strong>${escapeHtml(toks)}</strong></span>`;
   }
 
   _onPointerMove(ev) {
@@ -165,7 +144,6 @@ export class ActivityChart {
   _updateHover() {
     this._renderReadout(this.hoverIdx);
     const hoverLine = this.svg.querySelector("[data-hover-line]");
-    const hoverDot = this.svg.querySelector("[data-hover-dot]");
     const bars = this.svg.querySelectorAll("[data-bar-idx]");
 
     bars.forEach((b) => {
@@ -181,11 +159,10 @@ export class ActivityChart {
 
     if (this.hoverIdx < 0 || !this._layout) {
       if (hoverLine) hoverLine.setAttribute("opacity", "0");
-      if (hoverDot) hoverDot.setAttribute("opacity", "0");
       return;
     }
 
-    const { padL, padT, plotW, plotH, maxVal } = this._layout;
+    const { padL, plotW } = this._layout;
     const step = plotW / this.series.length;
     const cx = padL + (this.hoverIdx + 0.5) * step;
 
@@ -194,31 +171,19 @@ export class ActivityChart {
       hoverLine.setAttribute("x2", cx.toFixed(1));
       hoverLine.setAttribute("opacity", "1");
     }
-
-    if (hoverDot) {
-      const val = this._valueOf(this.series[this.hoverIdx]);
-      if (val == null) {
-        hoverDot.setAttribute("opacity", "0");
-      } else {
-        const y = padT + plotH - (Math.max(0, val) / maxVal) * plotH;
-        hoverDot.setAttribute("cx", cx.toFixed(1));
-        hoverDot.setAttribute("cy", y.toFixed(1));
-        hoverDot.setAttribute("opacity", "1");
-      }
-    }
   }
 
   render() {
     const rect = this.svg.parentElement.getBoundingClientRect();
-    const width = Math.max(320, Math.floor(rect.width - 32));
-    const height = Math.max(160, Math.floor(rect.height - 24));
+    const width = Math.max(320, Math.floor(rect.width - 28));
+    const height = Math.max(132, Math.floor(rect.height - 20));
     this.svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
     this.svg.innerHTML = "";
 
-    const padL = 52;
+    const padL = 48;
     const padR = 10;
-    const padT = 10;
-    const padB = 24;
+    const padT = 8;
+    const padB = 22;
     const plotW = Math.max(40, width - padL - padR);
     const plotH = Math.max(40, height - padT - padB);
 
@@ -229,16 +194,12 @@ export class ActivityChart {
       return;
     }
 
-    const isLine = this.metric === "cache";
-    const rawMax = data.reduce((m, p) => {
-      const v = this._valueOf(p);
-      return v != null && v > m ? v : m;
-    }, 0);
-    const maxVal = niceMax(rawMax, isLine);
+    const rawMax = data.reduce((m, p) => Math.max(m, this._valueOf(p) || 0), 0);
+    const maxVal = niceMax(rawMax);
     this._layout = { padL, padT, plotW, plotH, maxVal };
 
     // Horizontal hairline gridlines + Y labels
-    const ticks = 4;
+    const ticks = 3;
     for (let i = 0; i <= ticks; i++) {
       const frac = i / ticks;
       const y = padT + plotH - frac * plotH;
@@ -272,92 +233,43 @@ export class ActivityChart {
     }
 
     const step = plotW / data.length;
+    const gap = step > 10 ? 3 : step > 5 ? 2 : 1;
+    const barW = Math.max(2, step - gap);
+    const baseFill = this.metric === "spend" ? "#EE6018" : "#D4D4D4";
 
-    if (isLine) {
-      // Crisp geometric polyline for Cache Hit %
-      let d = "";
-      let penDown = false;
-      for (let i = 0; i < data.length; i++) {
-        const val = this._valueOf(data[i]);
-        if (val == null) {
-          penDown = false;
-          continue;
-        }
-        const x = padL + (i + 0.5) * step;
-        const y = padT + plotH - (Math.max(0, Math.min(100, val)) / maxVal) * plotH;
-        d += `${penDown ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)} `;
-        penDown = true;
-      }
-      if (d) {
+    for (let i = 0; i < data.length; i++) {
+      const p = data[i];
+      const val = this._valueOf(p) || 0;
+      const x = padL + i * step + (step - barW) / 2;
+      const h = val > 0 ? Math.max(2, (val / maxVal) * plotH) : 0;
+      const y = padT + plotH - h;
+
+      if (h > 0) {
         this.svg.appendChild(
-          el("path", {
-            d: d.trim(),
-            fill: "none",
-            stroke: "#EE6018",
-            "stroke-width": 1.75,
-            "stroke-linejoin": "miter",
+          el("rect", {
+            x: x.toFixed(1),
+            y: y.toFixed(1),
+            width: barW.toFixed(1),
+            height: h.toFixed(1),
+            rx: 1,
+            fill: baseFill,
+            "data-bar-idx": i,
+            "data-base-fill": baseFill,
           })
         );
       }
-      // Small square vertex markers when bucket count <= 36
-      if (data.length <= 36) {
-        for (let i = 0; i < data.length; i++) {
-          const val = this._valueOf(data[i]);
-          if (val == null) continue;
-          const x = padL + (i + 0.5) * step;
-          const y = padT + plotH - (Math.max(0, Math.min(100, val)) / maxVal) * plotH;
-          this.svg.appendChild(
-            el("rect", {
-              x: (x - 2).toFixed(1),
-              y: (y - 2).toFixed(1),
-              width: 4,
-              height: 4,
-              fill: "#EE6018",
-            })
-          );
-        }
-      }
-    } else {
-      // Crisp flat bars
-      const gap = step > 10 ? 3 : step > 5 ? 2 : 1;
-      const barW = Math.max(2, step - gap);
-      const baseFill = this.metric === "spend" ? "#EE6018" : "#D4D4D4";
 
-      for (let i = 0; i < data.length; i++) {
-        const p = data[i];
-        const val = this._valueOf(p) || 0;
-        const x = padL + i * step + (step - barW) / 2;
-        const h = val > 0 ? Math.max(2, (val / maxVal) * plotH) : 0;
-        const y = padT + plotH - h;
-
-        if (h > 0) {
-          this.svg.appendChild(
-            el("rect", {
-              x: x.toFixed(1),
-              y: y.toFixed(1),
-              width: barW.toFixed(1),
-              height: h.toFixed(1),
-              rx: 1,
-              fill: baseFill,
-              "data-bar-idx": i,
-              "data-base-fill": baseFill,
-            })
-          );
-        }
-
-        // Subtle danger-red failure cap at bottom of bar in Requests mode
-        if (this.metric === "requests" && p.f > 0) {
-          const fh = Math.max(2, (p.f / maxVal) * plotH);
-          this.svg.appendChild(
-            el("rect", {
-              x: x.toFixed(1),
-              y: (padT + plotH - fh).toFixed(1),
-              width: barW.toFixed(1),
-              height: fh.toFixed(1),
-              fill: "#EF4444",
-            })
-          );
-        }
+      if (this.metric === "requests" && p.f > 0) {
+        const fh = Math.max(2, (p.f / maxVal) * plotH);
+        this.svg.appendChild(
+          el("rect", {
+            x: x.toFixed(1),
+            y: (padT + plotH - fh).toFixed(1),
+            width: barW.toFixed(1),
+            height: fh.toFixed(1),
+            fill: "#EF4444",
+          })
+        );
       }
     }
 
@@ -374,17 +286,16 @@ export class ActivityChart {
         indices.push(lastIdx);
       }
     }
-    const shown = new Set(indices);
 
-    for (const i of shown) {
+    for (const i of new Set(indices)) {
       const x = padL + (i + 0.5) * step;
-      const anchor = i === 0 ? "start" : i === data.length - 1 ? "end" : "middle";
+      const anchor = i === 0 ? "start" : i === lastIdx ? "end" : "middle";
       this.svg.appendChild(
         el(
           "text",
           {
-            x: (i === 0 ? padL : i === data.length - 1 ? padL + plotW : x).toFixed(1),
-            y: (padT + plotH + 16).toFixed(1),
+            x: (i === 0 ? padL : i === lastIdx ? padL + plotW : x).toFixed(1),
+            y: (padT + plotH + 15).toFixed(1),
             "text-anchor": anchor,
             fill: "rgba(255,255,255,0.36)",
             "font-family": "var(--font-mono)",
@@ -395,7 +306,6 @@ export class ActivityChart {
       );
     }
 
-    // Hover crosshair + vertex dot
     this.svg.appendChild(
       el("line", {
         x1: 0,
@@ -409,21 +319,6 @@ export class ActivityChart {
         "data-hover-line": "1",
       })
     );
-
-    if (isLine) {
-      this.svg.appendChild(
-        el("circle", {
-          cx: 0,
-          cy: 0,
-          r: 3.5,
-          fill: "#020202",
-          stroke: "#EE6018",
-          "stroke-width": 1.75,
-          opacity: 0,
-          "data-hover-dot": "1",
-        })
-      );
-    }
 
     this._renderReadout(this.hoverIdx);
   }
