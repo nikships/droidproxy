@@ -73,9 +73,10 @@ let lastFocusedBeforeDrawer = null;
 const $ = (id) => document.getElementById(id);
 
 class ApiError extends Error {
-  constructor(status, message) {
+  constructor(status, message, reason = null) {
     super(message);
     this.status = status;
+    this.reason = reason;
   }
 }
 
@@ -96,13 +97,14 @@ async function fetchJson(url, signal) {
   }
   if (!res.ok) {
     const msg = (body && (body.error || body.message)) || `HTTP ${res.status}`;
-    throw new ApiError(res.status, msg);
+    const reason = body && typeof body.reason === "string" ? body.reason : null;
+    throw new ApiError(res.status, msg, reason);
   }
   return body;
 }
 
 // Fetch DroidProxy context.json (models, accounts, live quota windows, omc status).
-async function loadContext() {
+async function loadContext({ triggerLoad = true } = {}) {
   try {
     const ctx = await fetchJson("context.json");
     state.context = ctx;
@@ -128,6 +130,7 @@ async function loadContext() {
     if (!installed) {
       stopStartingRetry();
       disconnectLiveStream();
+      rangeGen += 1;
       state.engineState = "not_installed";
       state.dashboard = null;
       setLiveIndicator("idle", "NOT INSTALLED");
@@ -135,8 +138,21 @@ async function loadContext() {
       return ctx;
     }
 
+    // S9: If a previously uninstalled tab sees omc.installed === true, transition out and load data.
+    if (state.engineState === "not_installed") {
+      state.engineState = "loading";
+      renderVisibility();
+      if (triggerLoad && !rangeRefreshInFlight) {
+        loadRange({ resetGen: true, silent: false, refreshFeed: true, ignoreCachedUninstall: true });
+      }
+      return ctx;
+    }
+
+    renderVisibility();
+
     if (state.engineState === "ready") {
       renderModelsAndAccounts();
+      populateFilterOptions();
       renderFeedRows();
     }
     return ctx;
@@ -163,8 +179,13 @@ async function loadIdentityDirectory() {
 }
 
 // Single generation-guarded refresh for the currently selected range (S1 + S2).
-async function loadRange({ resetGen = true, silent = false, refreshFeed = true } = {}) {
-  if (state.context && state.context.omc && state.context.omc.installed === false) {
+async function loadRange({
+  resetGen = true,
+  silent = false,
+  refreshFeed = true,
+  ignoreCachedUninstall = false,
+} = {}) {
+  if (!ignoreCachedUninstall && state.context && state.context.omc && state.context.omc.installed === false) {
     stopStartingRetry();
     disconnectLiveStream();
     state.engineState = "not_installed";
@@ -241,8 +262,8 @@ async function loadRange({ resetGen = true, silent = false, refreshFeed = true }
     renderModelsAndAccounts();
     populateFilterOptions();
 
-    // Refresh page 1 of feed on explicit range load, transition from empty, or quiet refresh when on page 1.
-    if (refreshFeed || wasEmpty || state.events.length <= FEED_PAGE_SIZE) {
+    // Refresh page 1 of feed on explicit range load, transition from empty, or quiet refresh when idle on page 1 (S3).
+    if (refreshFeed || wasEmpty || (!state.loadingMore && state.events.length <= FEED_PAGE_SIZE)) {
       await loadEvents({ reset: true });
     }
 
@@ -318,14 +339,35 @@ async function loadEvents({ reset = true } = {}) {
 
 function handleLoadError(err) {
   const is503 = err instanceof ApiError && err.status === 503;
+  const reason = err instanceof ApiError ? err.reason : null;
   const msg = err && err.message ? err.message : "Could not reach data engine";
   state.lastError = msg;
 
-  // Check if context.json already told us the dashboard is not installed (S9).
-  if (state.context && state.context.omc && state.context.omc.installed === false) {
+  // S9: Honor machine-readable 503 reason="not_installed", or cached context when no reason is supplied.
+  if (
+    (is503 && reason === "not_installed") ||
+    (!reason && state.context && state.context.omc && state.context.omc.installed === false)
+  ) {
     stopStartingRetry();
+    disconnectLiveStream();
     state.engineState = "not_installed";
+    state.dashboard = null;
     setLiveIndicator("idle", "NOT INSTALLED");
+    renderVisibility();
+    return;
+  }
+
+  // S9: 503 reason="failed" is a real failure — never enter the Starting retry loop.
+  if (is503 && reason === "failed") {
+    stopStartingRetry();
+    if (state.dashboard && state.engineState === "ready") {
+      showSoftNotice("ERR", msg);
+      setLiveIndicator("error", "OFFLINE");
+      return;
+    }
+    state.engineState = "error";
+    $("errorDetail").textContent = msg;
+    setLiveIndicator("error", "OFFLINE");
     renderVisibility();
     return;
   }
@@ -345,6 +387,7 @@ function handleLoadError(err) {
     renderVisibility();
     scheduleStartingRetry();
   } else {
+    stopStartingRetry();
     state.engineState = "error";
     $("errorDetail").textContent = msg;
     setLiveIndicator("error", "OFFLINE");
@@ -356,14 +399,14 @@ function scheduleStartingRetry() {
   stopStartingRetry();
   retryCountdown = STARTING_RETRY_SECONDS;
   $("startingCountdown").textContent = `RETRYING IN ${retryCountdown}S`;
-  retryTimer = setInterval(async () => {
+  retryTimer = setInterval(() => {
     retryCountdown -= 1;
     if (retryCountdown <= 0) {
       stopStartingRetry();
-      await loadContext();
-      if (state.engineState !== "not_installed") {
-        loadRange({ resetGen: true, silent: true });
-      }
+      Promise.allSettled([
+        loadContext({ triggerLoad: false }),
+        loadRange({ resetGen: true, silent: true, ignoreCachedUninstall: true }),
+      ]);
     } else {
       $("startingCountdown").textContent = `RETRYING IN ${retryCountdown}S`;
     }
@@ -377,20 +420,25 @@ function stopStartingRetry() {
   }
 }
 
+// S15: Shared handler for both named SSE "usage" frames (OMC v0.4.25+) and default message frames.
+function scheduleLiveRefresh() {
+  if (liveRefreshDebounce) clearTimeout(liveRefreshDebounce);
+  liveRefreshDebounce = setTimeout(() => {
+    liveRefreshDebounce = null;
+    if (!document.hidden && ["ready", "empty", "range_empty"].includes(state.engineState)) {
+      loadRange({ resetGen: false, silent: true, refreshFeed: false });
+    }
+  }, 1200);
+}
+
 function connectLiveStream() {
   if (eventSource) return;
   if (!["ready", "empty", "range_empty"].includes(state.engineState)) return;
   try {
     const es = new EventSource("api/v1/usage/live");
     eventSource = es;
-    es.onmessage = () => {
-      if (liveRefreshDebounce) clearTimeout(liveRefreshDebounce);
-      liveRefreshDebounce = setTimeout(() => {
-        if (!document.hidden) {
-          loadRange({ resetGen: false, silent: true, refreshFeed: false });
-        }
-      }, 1200);
-    };
+    es.addEventListener("usage", scheduleLiveRefresh);
+    es.onmessage = scheduleLiveRefresh;
     es.onerror = () => {
       // 204 (ingestion off / demo) closes EventSource; quiet polling remains active.
       es.close();
@@ -402,6 +450,10 @@ function connectLiveStream() {
 }
 
 function disconnectLiveStream() {
+  if (liveRefreshDebounce) {
+    clearTimeout(liveRefreshDebounce);
+    liveRefreshDebounce = null;
+  }
   if (eventSource) {
     eventSource.close();
     eventSource = null;
@@ -465,12 +517,13 @@ function renderVisibility() {
   $("rangeEmptyState").classList.toggle("is-hidden", mode !== "range_empty");
   $("errorState").classList.toggle("is-hidden", mode !== "error");
 
-  $("secQuota").classList.toggle("is-hidden", !hasQuota && !showData);
+  const showFootnote = mode === "ready" || mode === "empty" || mode === "range_empty";
+  $("secQuota").classList.toggle("is-hidden", !hasQuota && !(showData && state.context !== null));
   $("secSummary").classList.toggle("is-hidden", !showData);
   $("secActivity").classList.toggle("is-hidden", !showData);
   $("secModels").classList.toggle("is-hidden", !showData);
   $("secFeed").classList.toggle("is-hidden", !showData);
-  $("footerFootnote").classList.toggle("is-hidden", !showData);
+  $("footerFootnote").classList.toggle("is-hidden", !showFootnote);
   if (!showData) $("secAccounts").classList.add("is-hidden");
 
   if (showData) hideSoftNotice();
@@ -551,7 +604,8 @@ function renderQuota() {
       } else {
         bodyHtml = windows
           .map((w) => {
-            const used = w.used_percent != null ? Number(w.used_percent) : null;
+            const rawUsed = w.used_percent != null ? Number(w.used_percent) : null;
+            const used = rawUsed != null && Number.isFinite(rawUsed) ? rawUsed : null;
             const rem =
               w.remaining_percent != null
                 ? Number(w.remaining_percent)
@@ -560,7 +614,8 @@ function renderQuota() {
                   : null;
             const pctNum = rem != null && Number.isFinite(rem) ? Math.max(0, Math.min(100, rem)) : null;
             const overageBilled = Boolean(w.overage_billed);
-            const isOverage = overageBilled && ((used != null && used >= 100) || (pctNum != null && pctNum <= 0.5));
+            // S7: Prefer used >= 100 when reported; fall back to actual zero remaining only when used is absent.
+            const isOverage = overageBilled && (used != null ? used >= 100 : pctNum != null && pctNum <= 0);
             const resetTxt = w.resets_in_seconds != null ? `↻ ${formatCountdown(w.resets_in_seconds)}` : "";
 
             if (isOverage) {
@@ -588,7 +643,7 @@ function renderQuota() {
                   : pctNum <= 20
                     ? "is-warn"
                     : "";
-            const pctLabel = pctNum == null ? "—" : `${Math.round(pctNum)}%`;
+            const pctLabel = pctNum == null ? "—" : pctNum > 0 && pctNum < 0.5 ? "<1%" : `${Math.round(pctNum)}%`;
 
             return `
               <div class="quota-row">
@@ -1347,13 +1402,13 @@ function wireEvents() {
     if (chart) chart.setMetric(metric);
   });
 
-  // Refresh / Retry buttons
+  // Refresh / Retry buttons (S9 + S16: fetch context and range concurrently so Check Again & manual refresh never stall)
   const fullManualRefresh = async () => {
     stopStartingRetry();
-    await loadContext();
-    if (state.engineState !== "not_installed") {
-      loadRange({ resetGen: true, silent: false, refreshFeed: true });
-    }
+    await Promise.allSettled([
+      loadContext({ triggerLoad: false }),
+      loadRange({ resetGen: true, silent: false, refreshFeed: true, ignoreCachedUninstall: true }),
+    ]);
   };
   $("refreshBtn").addEventListener("click", fullManualRefresh);
   $("notInstalledCheckBtn").addEventListener("click", fullManualRefresh);
@@ -1525,11 +1580,15 @@ function wireEvents() {
     else if (e.key === "r" || e.key === "R") fullManualRefresh();
   });
 
-  // S1 + S2: Focus refresh works for empty, range_empty, and ready states!
+  // S1 + S2 + S9: Focus refresh works for empty, range_empty, ready, and not_installed states.
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
+    if (state.engineState === "not_installed") {
+      loadContext({ triggerLoad: true });
+      return;
+    }
     if (["ready", "empty", "range_empty"].includes(state.engineState)) {
-      loadContext();
+      loadContext({ triggerLoad: false });
       loadRange({ resetGen: false, silent: true, refreshFeed: false });
     }
   });
@@ -1551,11 +1610,12 @@ async function init() {
   chart = new ActivityChart($("activityChart"), $("chartReadout"));
   wireEvents();
 
-  // Read context.json first so not_installed (S9) never flashes Starting or loops!
-  await loadContext();
-  if (state.engineState !== "not_installed") {
-    await loadRange({ resetGen: true, silent: false, refreshFeed: true });
-  }
+  // S9 + S16: Start context.json and local history concurrently so slow upstream quota
+  // fetches never block history, while 503 reason="not_installed" prevents Starting flashes.
+  await Promise.allSettled([
+    loadContext({ triggerLoad: false }),
+    loadRange({ resetGen: true, silent: false, refreshFeed: true, ignoreCachedUninstall: true }),
+  ]);
 
   // S1 + S2: Poll while ready, empty, or range_empty using unified range refresh.
   pollTimer = setInterval(() => {
@@ -1566,7 +1626,7 @@ async function init() {
   }, POLL_MS);
 
   contextTimer = setInterval(() => {
-    if (!document.hidden) loadContext();
+    if (!document.hidden) loadContext({ triggerLoad: true });
   }, CONTEXT_POLL_MS);
 
   clockTimer = setInterval(updateClock, 5000);

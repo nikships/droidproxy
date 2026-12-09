@@ -11,8 +11,9 @@ Mirrors ThinkingProxy's /droidproxy/dashboard/ contract:
 
 Dev-only simulation modes (via --state or GET /__dev/state?mode=...):
   - normal        : normal live OMC data + realistic quota windows (incl. Mistral PAYG + unavailable)
-  - not_installed : context.omc.installed=false, API returns 503
-  - starting      : context.omc.installed=true, running=false, API returns 503
+  - not_installed : context.omc.installed=false, API returns 503 reason="not_installed"
+  - starting      : context.omc.installed=true, running=false, API returns 503 reason="starting"
+  - failed        : context.omc.installed=true, running=false, API returns 503 reason="failed"
   - not_recording : context.omc.recording=false, history still readable
   - empty         : fresh install (0 requests, coverage.has_usage=false)
   - range_empty   : 0 requests in current window, coverage.has_usage=true
@@ -49,6 +50,7 @@ VALID_MODES = (
     "normal",
     "not_installed",
     "starting",
+    "failed",
     "not_recording",
     "empty",
     "range_empty",
@@ -159,7 +161,7 @@ def iso_utc(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def build_context(mode: str) -> dict:
+def build_context(mode: str, payg_used: float = 108.4) -> dict:
     now = datetime.now(timezone.utc)
 
     def win(name: str, used: float, delta_seconds: int, overage_billed: bool = False) -> dict:
@@ -218,7 +220,7 @@ def build_context(mode: str) -> dict:
                 "id": "mistral-org-primary",
                 "windows": [
                     # Pay-as-you-go overage past 100%: must NOT look blocked (S7)
-                    win("Monthly (Vibe)", 108.4, 18 * 86400, overage_billed=True),
+                    win("Monthly (Vibe)", payg_used, 18 * 86400, overage_billed=True),
                     win("Monthly (API)", 14.2, 18 * 86400, overage_billed=True),
                 ],
                 "error": None,
@@ -236,7 +238,7 @@ def build_context(mode: str) -> dict:
     }
 
     installed = mode != "not_installed"
-    running = mode not in ("not_installed", "starting")
+    running = mode not in ("not_installed", "starting", "failed")
     recording = False if mode == "not_recording" else True
 
     return {
@@ -349,6 +351,24 @@ class DevServerState:
         self.omc_port = omc_port
         self.session = OMCSessionManager(omc_host, omc_port, password)
         self.mode = mode
+        self.context_delay_ms = 0
+        self.events_delay_ms = 0
+        self.payg_used = 108.4
+        self.mock_sse = False
+        self._sse_cond = threading.Condition()
+        self._sse_seq = 0
+
+    def emit_usage(self) -> int:
+        with self._sse_cond:
+            self._sse_seq += 1
+            self._sse_cond.notify_all()
+            return self._sse_seq
+
+    def wait_for_usage(self, last_seq: int, timeout: float = 15.0) -> int:
+        with self._sse_cond:
+            if self._sse_seq <= last_seq:
+                self._sse_cond.wait(timeout=timeout)
+            return self._sse_seq
 
 
 def make_handler(state: DevServerState):
@@ -390,7 +410,27 @@ def make_handler(state: DevServerState):
                 qs = urllib.parse.parse_qs(parsed.query)
                 if "mode" in qs and qs["mode"][0] in VALID_MODES:
                     state.mode = qs["mode"][0]
-                self.send_json(200, {"mode": state.mode})
+                if "context_delay_ms" in qs:
+                    state.context_delay_ms = max(0, int(qs["context_delay_ms"][0]))
+                if "events_delay_ms" in qs:
+                    state.events_delay_ms = max(0, int(qs["events_delay_ms"][0]))
+                if "payg_used" in qs:
+                    state.payg_used = float(qs["payg_used"][0])
+                if "mock_sse" in qs:
+                    state.mock_sse = qs["mock_sse"][0] in ("1", "true", "yes")
+                    state.emit_usage()
+                self.send_json(200, {
+                    "mode": state.mode,
+                    "context_delay_ms": state.context_delay_ms,
+                    "events_delay_ms": state.events_delay_ms,
+                    "payg_used": state.payg_used,
+                    "mock_sse": state.mock_sse,
+                })
+                return
+
+            if path == "/__dev/emit-usage":
+                seq = state.emit_usage()
+                self.send_json(200, {"emitted": seq})
                 return
 
             if path in ("/", "/droidproxy/dashboard"):
@@ -401,7 +441,9 @@ def make_handler(state: DevServerState):
                 return
 
             if path == "/droidproxy/dashboard/context.json":
-                self.send_json(200, build_context(state.mode))
+                if state.context_delay_ms > 0:
+                    time.sleep(state.context_delay_ms / 1000.0)
+                self.send_json(200, build_context(state.mode, payg_used=state.payg_used))
                 return
 
             if path == "/droidproxy/dashboard/console":
@@ -454,15 +496,46 @@ def make_handler(state: DevServerState):
             self.end_headers()
             self.wfile.write(data)
 
+        def _serve_mock_sse(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            try:
+                self.wfile.write(b": connected\n\n")
+                self.wfile.flush()
+                last_seq = state._sse_seq
+                while state.mock_sse:
+                    new_seq = state.wait_for_usage(last_seq, timeout=10.0)
+                    if not state.mock_sse:
+                        break
+                    if new_seq > last_seq:
+                        last_seq = new_seq
+                        frame = f"event: usage\ndata: {{\"seq\":{new_seq}}}\n\n".encode("utf-8")
+                        self.wfile.write(frame)
+                        self.wfile.flush()
+                    else:
+                        self.wfile.write(b": keepalive\n\n")
+                        self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                return
+
         def _proxy_api(self, upstream_path: str, query: str):
             if state.mode == "not_installed":
-                self.send_json(503, {"error": "Oh My CPA isn't ready. Install it in Settings or try again shortly."})
+                self.send_json(503, {"error": "Install the usage dashboard in DroidProxy Settings.", "reason": "not_installed"})
                 return
             if state.mode == "starting":
-                self.send_json(503, {"error": "Oh My CPA is starting up. Retrying automatically."})
+                self.send_json(503, {"error": "Oh My CPA is starting. Try again shortly.", "reason": "starting"})
+                return
+            if state.mode == "failed":
+                self.send_json(503, {"error": "Oh My CPA is unavailable. Check the usage dashboard button in DroidProxy Settings.", "reason": "failed"})
                 return
             if state.mode == "error":
                 self.send_json(500, {"error": "Simulated database query error (dev mode)."})
+                return
+            if upstream_path == "/api/v1/usage/live" and state.mock_sse:
+                self._serve_mock_sse()
                 return
             if state.mode in ("empty", "range_empty"):
                 if upstream_path == "/api/v1/usage/live":
@@ -474,6 +547,10 @@ def make_handler(state: DevServerState):
                 if payload is not None:
                     self.send_json(200, payload)
                     return
+            if upstream_path == "/api/v1/usage/events" and state.events_delay_ms > 0:
+                qs = urllib.parse.parse_qs(query)
+                if qs.get("cursor"):
+                    time.sleep(state.events_delay_ms / 1000.0)
 
             length = int(self.headers.get("Content-Length") or "0")
             body = self.rfile.read(length) if length > 0 else None
