@@ -352,6 +352,7 @@ class DevServerState:
         self.session = OMCSessionManager(omc_host, omc_port, password)
         self.mode = mode
         self.context_delay_ms = 0
+        self.api_delay_ms = 0
         self.events_delay_ms = 0
         self.payg_used = 108.4
         self.mock_sse = False
@@ -412,6 +413,8 @@ def make_handler(state: DevServerState):
                     state.mode = qs["mode"][0]
                 if "context_delay_ms" in qs:
                     state.context_delay_ms = max(0, int(qs["context_delay_ms"][0]))
+                if "api_delay_ms" in qs:
+                    state.api_delay_ms = max(0, int(qs["api_delay_ms"][0]))
                 if "events_delay_ms" in qs:
                     state.events_delay_ms = max(0, int(qs["events_delay_ms"][0]))
                 if "payg_used" in qs:
@@ -422,6 +425,7 @@ def make_handler(state: DevServerState):
                 self.send_json(200, {
                     "mode": state.mode,
                     "context_delay_ms": state.context_delay_ms,
+                    "api_delay_ms": state.api_delay_ms,
                     "events_delay_ms": state.events_delay_ms,
                     "payg_used": state.payg_used,
                     "mock_sse": state.mock_sse,
@@ -522,6 +526,8 @@ def make_handler(state: DevServerState):
                 return
 
         def _proxy_api(self, upstream_path: str, query: str):
+            if state.api_delay_ms > 0:
+                time.sleep(state.api_delay_ms / 1000.0)
             if state.mode == "not_installed":
                 self.send_json(503, {"error": "Install the usage dashboard in DroidProxy Settings.", "reason": "not_installed"})
                 return

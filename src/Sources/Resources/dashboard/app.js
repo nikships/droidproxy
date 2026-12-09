@@ -103,8 +103,14 @@ async function fetchJson(url, signal) {
   return body;
 }
 
+function invalidateRangeRefresh() {
+  rangeGen += 1;
+  rangeRefreshInFlight = false;
+  $("refreshBtn").disabled = false;
+}
+
 // Fetch DroidProxy context.json (models, accounts, live quota windows, omc status).
-async function loadContext({ triggerLoad = true } = {}) {
+async function loadContext() {
   try {
     const ctx = await fetchJson("context.json");
     state.context = ctx;
@@ -130,7 +136,7 @@ async function loadContext({ triggerLoad = true } = {}) {
     if (!installed) {
       stopStartingRetry();
       disconnectLiveStream();
-      rangeGen += 1;
+      invalidateRangeRefresh();
       state.engineState = "not_installed";
       state.dashboard = null;
       setLiveIndicator("idle", "NOT INSTALLED");
@@ -142,7 +148,7 @@ async function loadContext({ triggerLoad = true } = {}) {
     if (state.engineState === "not_installed") {
       state.engineState = "loading";
       renderVisibility();
-      if (triggerLoad && !rangeRefreshInFlight) {
+      if (!rangeRefreshInFlight) {
         loadRange({ resetGen: true, silent: false, refreshFeed: true, ignoreCachedUninstall: true });
       }
       return ctx;
@@ -188,6 +194,7 @@ async function loadRange({
   if (!ignoreCachedUninstall && state.context && state.context.omc && state.context.omc.installed === false) {
     stopStartingRetry();
     disconnectLiveStream();
+    invalidateRangeRefresh();
     state.engineState = "not_installed";
     setLiveIndicator("idle", "NOT INSTALLED");
     renderVisibility();
@@ -404,7 +411,7 @@ function scheduleStartingRetry() {
     if (retryCountdown <= 0) {
       stopStartingRetry();
       Promise.allSettled([
-        loadContext({ triggerLoad: false }),
+        loadContext(),
         loadRange({ resetGen: true, silent: true, ignoreCachedUninstall: true }),
       ]);
     } else {
@@ -524,9 +531,10 @@ function renderVisibility() {
   $("secModels").classList.toggle("is-hidden", !showData);
   $("secFeed").classList.toggle("is-hidden", !showData);
   $("footerFootnote").classList.toggle("is-hidden", !showFootnote);
-  if (!showData) $("secAccounts").classList.add("is-hidden");
-
-  if (showData) hideSoftNotice();
+  if (!showData) {
+    $("secAccounts").classList.add("is-hidden");
+    hideSoftNotice();
+  }
 }
 
 function hasAnyQuotaAccounts() {
@@ -1406,7 +1414,7 @@ function wireEvents() {
   const fullManualRefresh = async () => {
     stopStartingRetry();
     await Promise.allSettled([
-      loadContext({ triggerLoad: false }),
+      loadContext(),
       loadRange({ resetGen: true, silent: false, refreshFeed: true, ignoreCachedUninstall: true }),
     ]);
   };
@@ -1584,11 +1592,11 @@ function wireEvents() {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
     if (state.engineState === "not_installed") {
-      loadContext({ triggerLoad: true });
+      loadContext();
       return;
     }
     if (["ready", "empty", "range_empty"].includes(state.engineState)) {
-      loadContext({ triggerLoad: false });
+      loadContext();
       loadRange({ resetGen: false, silent: true, refreshFeed: false });
     }
   });
@@ -1613,7 +1621,7 @@ async function init() {
   // S9 + S16: Start context.json and local history concurrently so slow upstream quota
   // fetches never block history, while 503 reason="not_installed" prevents Starting flashes.
   await Promise.allSettled([
-    loadContext({ triggerLoad: false }),
+    loadContext(),
     loadRange({ resetGen: true, silent: false, refreshFeed: true, ignoreCachedUninstall: true }),
   ]);
 
@@ -1626,7 +1634,7 @@ async function init() {
   }, POLL_MS);
 
   contextTimer = setInterval(() => {
-    if (!document.hidden) loadContext({ triggerLoad: true });
+    if (!document.hidden) loadContext();
   }, CONTEXT_POLL_MS);
 
   clockTimer = setInterval(updateClock, 5000);
