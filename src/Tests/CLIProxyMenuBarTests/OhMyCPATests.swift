@@ -89,4 +89,29 @@ final class OhMyCPATests: XCTestCase {
         XCTAssertEqual(OhMyCPA.failureReason(fromLog: "line 1\nlast line\n"), "last line")
         XCTAssertNil(OhMyCPA.failureReason(fromLog: " \n"))
     }
+
+    @MainActor
+    func testFailedReleaseFetchRemembersUpdateActionWithoutChangingEngineState() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let paths = OhMyCPA.Paths(root: root)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data().write(to: paths.binary)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: paths.binary.path)
+        try Data().write(to: paths.env)
+        try "0.4.25".write(to: paths.version, atomically: true, encoding: .utf8)
+
+        let manager = OhMyCPAManager(paths: paths, latestReleaseURL: root.appendingPathComponent("invalid-release.json"))
+        let succeeded = await manager.install(.update("0.4.26"))
+        XCTAssertFalse(succeeded)
+        XCTAssertEqual(manager.phase, .stopped)
+        XCTAssertEqual(manager.installedVersion, "0.4.25")
+        let failure = try XCTUnwrap(manager.releaseFailure)
+        XCTAssertEqual(failure.action, .update("0.4.26"))
+        XCTAssertNil(manager.releaseProgress)
+        let retried = await manager.install(failure.action)
+        XCTAssertFalse(retried)
+        XCTAssertEqual(manager.releaseFailure?.action, .update("0.4.26"))
+        XCTAssertEqual(manager.phase, .stopped)
+    }
 }

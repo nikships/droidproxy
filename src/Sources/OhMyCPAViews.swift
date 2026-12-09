@@ -90,12 +90,10 @@ struct OhMyCPAMarkShape: Shape {
 struct OhMyCPAHeaderButton: View {
     @ObservedObject var manager: OhMyCPAManager
     let onOpen: () -> Void
-    let onOpenConsole: () -> Void
-    let onShowDetails: () -> Void
+    let onUpdate: (String) -> Void
     let onUninstall: () -> Void
     @State private var hovering = false
 
-    private var running: Bool { manager.phase == .running }
     private var failed: Bool {
         if case .failed = manager.phase { return true }
         return false
@@ -104,14 +102,14 @@ struct OhMyCPAHeaderButton: View {
     var body: some View {
         Button(action: onOpen) {
             ZStack {
-                if manager.isBusy {
+                if manager.isBusy && !manager.isRunning {
                     ProgressView()
                         .controlSize(.mini)
                         .scaleEffect(0.8)
                 } else {
                     OhMyCPAMark(
                         ink: hovering ? FactoryTheme.text : Color.white.opacity(0.75),
-                        reading: failed ? FactoryTheme.danger : (running ? FactoryTheme.accent : Color.white.opacity(0.35))
+                        reading: manager.isRunning ? FactoryTheme.accent : (failed ? FactoryTheme.danger : Color.white.opacity(0.35))
                     )
                     .frame(width: 13, height: 13)
                 }
@@ -142,37 +140,19 @@ struct OhMyCPAHeaderButton: View {
             withAnimation(FactoryTheme.motion) { hovering = inside }
         }
         .pointingHandCursor()
-        .help(helpText)
-        .accessibilityLabel("Oh My CPA Usage Dashboard")
+        .help("Usage dashboard")
+        .accessibilityLabel("Usage dashboard")
         .accessibilityHint(manager.isInstalled ? "Opens the request analytics dashboard" : "Offers to install the request analytics dashboard")
         .contextMenu {
             if manager.isInstalled {
                 Button("Open Dashboard", action: onOpen)
-                Button("Open Full Console", action: onOpenConsole)
                 if manager.updateAvailable, let latest = manager.latestVersion {
-                    Button("Update to v\(latest)") { onShowDetails(); Task { _ = await manager.install() } }
+                    Button("Update to v\(latest)") { onUpdate(latest) }
                         .disabled(manager.isBusy)
                 }
-                Divider()
-                Button("Restart") { Task { await manager.restart(); if !manager.isRunning { onShowDetails() } } }
-                    .disabled(manager.isBusy)
-                Button("Show Log") { NSWorkspace.shared.open(manager.paths.log) }
                 Button("Uninstall…", action: onUninstall)
                     .disabled(manager.isBusy)
-            } else {
-                Button("Install Oh My CPA…", action: onShowDetails)
             }
-        }
-    }
-
-    private var helpText: String {
-        guard manager.isInstalled else { return "Install the DroidProxy usage dashboard" }
-        if manager.updateAvailable, let latest = manager.latestVersion {
-            return "Open Usage Dashboard. Update to v\(latest) available (right-click)."
-        }
-        switch manager.phase {
-        case .failed(let reason): return reason
-        default: return "Open Usage Dashboard (right-click for more)"
         }
     }
 }
@@ -183,6 +163,7 @@ struct OhMyCPAHeaderButton: View {
 /// product style: flat surfaces, hairlines, uppercase mono chrome.
 struct OhMyCPASheet: View {
     @ObservedObject var manager: OhMyCPAManager
+    let updateVersion: String?
     let onClose: () -> Void
     let onInstalled: () -> Void
 
@@ -204,6 +185,13 @@ struct OhMyCPASheet: View {
     }
 
     private var installed: Bool { manager.isInstalled }
+    private var releaseFailure: OhMyCPAManager.ReleaseFailure? {
+        guard let failure = manager.releaseFailure,
+              failure.action.updateVersion != nil ? updateVersion != nil : updateVersion == nil else { return nil }
+        return failure
+    }
+
+    private static let restartNotice = "DroidProxy’s backend restarts once (a couple of seconds); requests in flight may fail and Droid retries them."
 
     private var header: some View {
         HStack(spacing: 10) {
@@ -238,15 +226,23 @@ struct OhMyCPASheet: View {
 
     @ViewBuilder
     private var content: some View {
-        switch manager.phase {
-        case .installing(let step):
-            progress(step)
-        case .starting:
-            progress(.starting)
-        case .failed(let reason):
-            failure(reason)
-        default:
-            if installed { installedSummary } else { intro }
+        if let current = manager.releaseProgress {
+            progress(current.step, title: current.action.updateVersion.map { "Updating to v\($0)" } ?? "Setting up the usage dashboard")
+        } else if manager.phase == .starting {
+            progress(.starting, title: "Starting the dashboard engine")
+        } else if let failure = releaseFailure {
+            failureContent(failure.action.updateVersion.map { "Update to v\($0) didn’t finish" } ?? "Install didn’t finish",
+                           reason: failure.reason)
+        } else if let version = updateVersion {
+            updatePrompt(version)
+        } else if let error = manager.openingError {
+            failureContent("Couldn’t open the dashboard", reason: error)
+        } else if case .failed(let reason) = manager.phase {
+            failureContent(installed ? "Oh My CPA isn’t running" : "Oh My CPA is unavailable", reason: reason)
+        } else if installed {
+            installedSummary
+        } else {
+            intro
         }
     }
 
@@ -267,7 +263,7 @@ struct OhMyCPASheet: View {
             section("01", "WHAT INSTALL DOES") {
                 bullet("Downloads and verifies Oh My CPA, the open-source data engine.")
                 bullet("Runs the engine on this Mac only, alongside DroidProxy.")
-                bullet("Briefly restarts DroidProxy’s backend to connect the engine.")
+                bullet(Self.restartNotice)
             }
 
             section("02", "GOOD TO KNOW") {
@@ -293,55 +289,49 @@ struct OhMyCPASheet: View {
                         .textSelection(.enabled)
                 }
             }
-            if manager.updateAvailable, let latest = manager.latestVersion {
-                Text("Version \(latest) is available. Updating keeps your history and settings.")
-                    .font(.system(size: 12))
-                    .foregroundColor(FactoryTheme.textSecondary)
-            }
+        }
+    }
+
+    private func updatePrompt(_ version: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Update Oh My CPA to v\(version)")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(FactoryTheme.text)
+            Text("Updating keeps your recorded history and settings. If the connection key changes, \(Self.restartNotice)")
+                .font(.system(size: 12))
+                .foregroundColor(FactoryTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     // MARK: Progress
 
-    private func progress(_ step: OhMyCPAManager.InstallStep) -> some View {
-        let steps: [(OhMyCPAManager.InstallStep, String)] = [
-            (.checking, "FIND LATEST RELEASE"),
-            (.downloading(fraction: 0), "DOWNLOAD"),
-            (.verifying, "VERIFY SHA-256"),
-            (.restartingBackend, "RESTART BACKEND"),
-            (.starting, "START DATA ENGINE"),
-        ]
-        let current = steps.firstIndex { Self.sameStep($0.0, step) } ?? 0
+    private func progress(_ step: OhMyCPAManager.InstallStep, title: String) -> some View {
+        let label: String
+        switch step {
+        case .checking: label = "CHECKING FOR RELEASE"
+        case .downloading: label = "DOWNLOADING OH MY CPA"
+        case .verifying: label = "VERIFYING DOWNLOAD"
+        case .restartingBackend: label = "RESTARTING DROIDPROXY BACKEND"
+        case .starting: label = "STARTING DATA ENGINE"
+        }
         return VStack(alignment: .leading, spacing: 16) {
-            Text(manager.phase == .starting ? "Starting the dashboard engine" : "Setting up the usage dashboard")
+            Text(title)
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundColor(FactoryTheme.text)
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(steps.enumerated()), id: \.offset) { index, item in
-                    HStack(spacing: 10) {
-                        Text(String(format: "%02d", index + 1))
-                            .font(FactoryTheme.mono(10, .semibold))
-                            .foregroundColor(index <= current ? FactoryTheme.accent : FactoryTheme.textTertiary)
-                        Text(item.1)
-                            .font(FactoryTheme.mono(10, .semibold))
-                            .tracking(1.2)
-                            .foregroundColor(index < current ? FactoryTheme.textSecondary : (index == current ? FactoryTheme.text : FactoryTheme.textTertiary))
-                        Spacer()
-                        if index < current {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundColor(FactoryTheme.textSecondary)
-                        } else if index == current {
-                            if case .downloading(let fraction) = step {
-                                Text("\(Int(fraction * 100))%")
-                                    .font(FactoryTheme.mono(10))
-                                    .foregroundColor(FactoryTheme.text)
-                                    .monospacedDigit()
-                            } else {
-                                ProgressView().controlSize(.mini).scaleEffect(0.7)
-                            }
-                        }
-                    }
+            HStack(spacing: 8) {
+                Text(label)
+                    .font(FactoryTheme.mono(10, .semibold))
+                    .tracking(1.2)
+                    .foregroundColor(FactoryTheme.text)
+                Spacer()
+                if case .downloading(let fraction) = step {
+                    Text("\(Int(min(max(fraction, 0), 1) * 100))%")
+                        .font(FactoryTheme.mono(10))
+                        .foregroundColor(FactoryTheme.text)
+                        .monospacedDigit()
+                } else {
+                    ProgressView().controlSize(.mini)
                 }
             }
             if case .downloading(let fraction) = step {
@@ -358,18 +348,11 @@ struct OhMyCPASheet: View {
         }
     }
 
-    private static func sameStep(_ a: OhMyCPAManager.InstallStep, _ b: OhMyCPAManager.InstallStep) -> Bool {
-        switch (a, b) {
-        case (.downloading, .downloading): return true
-        default: return a == b
-        }
-    }
-
     // MARK: Failure
 
-    private func failure(_ reason: String) -> some View {
+    private func failureContent(_ title: String, reason: String) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(installed ? "Oh My CPA isn't running" : "Install didn't finish")
+            Text(title)
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundColor(FactoryTheme.text)
             Text(reason)
@@ -381,6 +364,23 @@ struct OhMyCPASheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: FactoryTheme.radius).fill(FactoryTheme.danger.opacity(0.08)))
                 .overlay(RoundedRectangle(cornerRadius: FactoryTheme.radius).strokeBorder(FactoryTheme.danger.opacity(0.45), lineWidth: 1))
+            if manager.isRunning {
+                Text("The existing dashboard is still running.")
+                    .font(.system(size: 12))
+                    .foregroundColor(FactoryTheme.textSecondary)
+            }
+            if installed {
+                HStack(spacing: 8) {
+                    if !manager.isRunning {
+                        FactoryButton("RESTART", style: .secondary) {
+                            Task { await manager.restart(); if manager.isRunning { onClose() } }
+                        }
+                    }
+                    if FileManager.default.fileExists(atPath: manager.paths.log.path) {
+                        FactoryButton("SHOW LOG", style: .quiet) { NSWorkspace.shared.open(manager.paths.log) }
+                    }
+                }
+            }
         }
     }
 
@@ -399,10 +399,6 @@ struct OhMyCPASheet: View {
             }
             .pointingHandCursor()
             .help("github.com/\(OhMyCPA.repository) (MIT). Made by WizisCool, not by DroidProxy.")
-            if installed, !manager.isBusy {
-                FactoryButton("LOG", style: .quiet) { NSWorkspace.shared.open(manager.paths.log) }
-                    .help("Open ~/.droidproxy/oh-my-cpa/oh-my-cpa.log")
-            }
             Spacer()
             actions
         }
@@ -412,35 +408,29 @@ struct OhMyCPASheet: View {
 
     @ViewBuilder
     private var actions: some View {
-        switch manager.phase {
-        case .installing, .starting:
+        if manager.isBusy {
             EmptyView()
-        case .failed:
+        } else if let failure = releaseFailure {
             FactoryButton("CLOSE", style: .secondary, action: onClose)
-            FactoryButton("TRY AGAIN", style: .primary, action: installed ? openAgain : install)
-        default:
-            if installed {
-                FactoryButton("CLOSE", style: .secondary, action: onClose)
-                if manager.updateAvailable, let latest = manager.latestVersion {
-                    FactoryButton("UPDATE TO V\(latest)", style: .secondary, action: install)
-                }
-                FactoryButton("OPEN DASHBOARD", style: .primary, action: openAgain)
-            } else {
-                FactoryButton("NOT NOW", style: .secondary, action: onClose)
-                FactoryButton("INSTALL & OPEN", style: .primary, action: install)
+            FactoryButton(failure.action.updateVersion != nil ? "RETRY UPDATE" : "RETRY INSTALL", style: .primary) {
+                install(failure.action)
             }
+        } else if let version = updateVersion {
+            FactoryButton("NOT NOW", style: .secondary, action: onClose)
+            FactoryButton("UPDATE TO V\(version)", style: .primary) { install(.update(version)) }
+        } else if installed {
+            FactoryButton("CLOSE", style: .secondary, action: onClose)
+            FactoryButton("OPEN DASHBOARD", style: .primary, action: onInstalled)
+        } else {
+            FactoryButton("NOT NOW", style: .secondary, action: onClose)
+            FactoryButton("INSTALL & OPEN", style: .primary) { install(.install) }
         }
     }
 
-    private func install() {
+    private func install(_ action: OhMyCPAManager.ReleaseAction) {
         Task {
-            if await manager.install() { onInstalled() }
-        }
-    }
-
-    private func openAgain() {
-        Task {
-            if await manager.start() { onInstalled() }
+            guard await manager.install(action) else { return }
+            if action.updateVersion == nil { onInstalled() } else { onClose() }
         }
     }
 

@@ -39,10 +39,12 @@ final class DashboardEndpoint {
         case .context:
             Task { @MainActor in
                 let usage = await UsageEndpoint.respond(to: .init())
+                let recording = await manager.recordingStatus()
                 let accounts = AuthManager().loadAccountsSnapshot()
                 let body = DashboardAPI.context(
                     version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
                     installed: manager.isInstalled, running: manager.isRunning, engineVersion: manager.installedVersion,
+                    recording: recording,
                     models: DroidProxyModelCatalog.definitions,
                     accounts: ServiceType.allCases.flatMap { accounts[$0] ?? [] }, usage: usage.body
                 )
@@ -51,7 +53,7 @@ final class DashboardEndpoint {
         case .console:
             Task { @MainActor in
                 let host = request.headers["host"]?.lowercased() == "localhost:\(proxyPort)" ? "localhost" : "127.0.0.1"
-                guard let session = await session(), let response = DashboardAPI.consoleResponse(
+                guard case .success(let session) = await session(), let response = DashboardAPI.consoleResponse(
                     port: session.port, cookie: session.cookie, localhost: host == "localhost"
                 ) else {
                     send(DashboardAPI.error(503, "Oh My CPA isn't ready to open its console. Try again shortly."))
@@ -61,23 +63,34 @@ final class DashboardEndpoint {
             }
         case .api(let path):
             Task { @MainActor in
-                guard let session = await session() else {
-                    send(DashboardAPI.error(503, "Oh My CPA isn't ready. Install it in Settings or try again shortly."))
-                    return
+                switch await session() {
+                case .unavailable(let reason):
+                    send(DashboardAPI.unavailable(reason))
+                case .success(let session):
+                    DashboardRelay(client: client, request: request, path: path) { [manager] in
+                        await manager.apiSession(rejected: session)
+                    }.start(session)
                 }
-                DashboardRelay(client: client, request: request, path: path) { [manager] in
-                    await manager.apiSession(rejected: session)
-                }.start(session)
             }
         }
     }
 
-    @MainActor private func session() async -> OhMyCPAManager.APISession? {
-        guard manager.isRunning else {
-            manager.startIfInstalled()
-            return nil
+    private enum SessionResult {
+        case success(OhMyCPAManager.APISession)
+        case unavailable(DashboardAPI.UnavailableReason)
+    }
+
+    @MainActor private func session() async -> SessionResult {
+        guard manager.isInstalled else { return .unavailable(.notInstalled) }
+        if manager.isRunning {
+            if let session = await manager.apiSession() { return .success(session) }
+            if manager.isRunning { return .unavailable(.failed) }
         }
-        return await manager.apiSession()
+        if !manager.isInstalled { return .unavailable(.notInstalled) }
+        if case .failed = manager.phase { return .unavailable(.failed) }
+        guard manager.backendRunning() else { return .unavailable(.failed) }
+        manager.startIfInstalled()
+        return .unavailable(.starting)
     }
 
     fileprivate static func send(_ data: Data, to client: NWConnection) {
@@ -152,7 +165,7 @@ private final class DashboardRelay: @unchecked Sendable {
                             let session = await refresh()
                             queue.async {
                                 if let session { self.connect(session) }
-                                else { self.fail(status: 503, "Oh My CPA could not refresh its session.") }
+                                else { self.fail(DashboardAPI.unavailable(.failed, message: "Oh My CPA could not refresh its session.")) }
                             }
                         }
                         return
@@ -187,12 +200,12 @@ private final class DashboardRelay: @unchecked Sendable {
         return code
     }
 
-    private func fail(status: Int = 502, _ message: String = "Couldn't reach Oh My CPA.") {
+    private func fail(_ response: Data = DashboardAPI.error(502, "Couldn't reach Oh My CPA.")) {
         guard !ended else { return }
         if sentResponse { end(); return }
         ended = true
         disconnectUpstream()
-        DashboardEndpoint.send(DashboardAPI.error(status, message), to: client)
+        DashboardEndpoint.send(response, to: client)
     }
 
     private func end() {

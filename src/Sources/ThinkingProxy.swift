@@ -272,8 +272,8 @@ class ThinkingProxy {
             if let dashboard {
                 dashboard.handle(data, client: connection, proxyPort: proxyPort)
             } else {
-                sendJSON(to: connection, statusCode: 503,
-                         body: ControlAPI.Response.error(503, "The usage dashboard isn't ready yet.").body)
+                let response = DashboardAPI.unavailable(.starting, message: "The usage dashboard isn't ready yet.")
+                connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
             }
             return
         }

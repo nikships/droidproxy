@@ -162,11 +162,12 @@ enum DashboardAPI {
         }
     }
 
-    static func context(version: String, installed: Bool, running: Bool, engineVersion: String?,
+    static func context(version: String, installed: Bool, running: Bool, engineVersion: String?, recording: Bool?,
                         models: [DroidProxyModelDefinition], accounts: [AuthAccount], usage: Data) -> Data {
         ControlAPI.encode([
             "version": version,
             "omc": ["installed": installed, "running": running, "version": engineVersion as Any? ?? NSNull(),
+                    "recording": recording as Any? ?? NSNull(),
                     "consoleURL": consolePath],
             "models": models.map { ["id": $0.baseModel, "name": $0.displayName, "provider": $0.providerKey] },
             "accounts": accounts.map {
@@ -194,6 +195,25 @@ enum DashboardAPI {
 
     static func error(_ status: Int, _ message: String) -> Data {
         response(status, headers: ["Content-Type": "application/json"], body: ControlAPI.encode(["error": message]))
+    }
+
+    enum UnavailableReason: String {
+        case notInstalled = "not_installed"
+        case starting
+        case failed
+
+        var message: String {
+            switch self {
+            case .notInstalled: return "Install the usage dashboard in DroidProxy Settings."
+            case .starting: return "Oh My CPA is starting. Try again shortly."
+            case .failed: return "Oh My CPA is unavailable. Check the usage dashboard button in DroidProxy Settings."
+            }
+        }
+    }
+
+    static func unavailable(_ reason: UnavailableReason, message: String? = nil) -> Data {
+        response(503, headers: ["Content-Type": "application/json"],
+                 body: ControlAPI.encode(["error": message ?? reason.message, "reason": reason.rawValue]))
     }
 
     static func response(_ status: Int, headers: [String: String] = [:], body: Data = Data()) -> Data {

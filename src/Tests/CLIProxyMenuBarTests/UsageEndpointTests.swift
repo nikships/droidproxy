@@ -38,5 +38,18 @@ final class UsageEndpointTests: XCTestCase {
         XCTAssertEqual(window["name"] as? String, "5-hour")
         XCTAssertEqual(window["remaining_percent"] as? Double, 2.5)
         XCTAssertEqual(window["resets_in_seconds"] as? Int, 7_200)
+        XCTAssertEqual(window["overage_billed"] as? Bool, false)
+    }
+
+    func testJSONExposesMistralPayAsYouGoPerWindow() throws {
+        let usage = OAuthAccountUsage(id: "mistral", provider: .mistral, email: "Mistral",
+                                      windows: [.init(title: "Monthly (Vibe)", usedPercent: 110, resetText: nil,
+                                                      resetDate: nil, overageBilled: true),
+                                                .init(title: "Monthly (API)", usedPercent: 30, resetText: nil,
+                                                      resetDate: nil, overageBilled: false)])
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: UsageEndpoint.json(for: [usage], now: Date())) as? [String: Any])
+        let accounts = try XCTUnwrap(root["accounts"] as? [[String: Any]])
+        let windows = try XCTUnwrap(accounts.first?["windows"] as? [[String: Any]])
+        XCTAssertEqual(windows.map { $0["overage_billed"] as? Bool }, [true, false])
     }
 }

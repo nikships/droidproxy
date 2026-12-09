@@ -14,10 +14,29 @@ final class OhMyCPAManager: ObservableObject {
         case starting
     }
 
+    enum ReleaseAction: Equatable {
+        case install
+        case update(String)
+
+        var updateVersion: String? {
+            if case .update(let version) = self { return version }
+            return nil
+        }
+    }
+
+    struct ReleaseProgress: Equatable {
+        let action: ReleaseAction
+        let step: InstallStep
+    }
+
+    struct ReleaseFailure: Equatable {
+        let action: ReleaseAction
+        let reason: String
+    }
+
     enum Phase: Equatable {
         case notInstalled
         case stopped
-        case installing(InstallStep)
         case starting
         case running
         case failed(String)
@@ -26,6 +45,10 @@ final class OhMyCPAManager: ObservableObject {
     @Published private(set) var phase: Phase
     @Published private(set) var installedVersion: String?
     @Published private(set) var latestVersion: String?
+    @Published private(set) var releaseProgress: ReleaseProgress?
+    @Published private(set) var releaseFailure: ReleaseFailure?
+    @Published private var removing = false
+    @Published private(set) var openingError: String?
 
     let paths: OhMyCPA.Paths
     /// Restarts CLIProxyAPI when its launch key differs from the console's.
@@ -41,13 +64,14 @@ final class OhMyCPAManager: ObservableObject {
     private var runningSettings: OhMyCPA.Settings?
     private var ready = false
     private var lastUpdateCheck: Date?
-    private var busy = false
+    private let latestReleaseURL: URL
 
     private static let healthTimeout: TimeInterval = 45
     private static let updateCheckInterval: TimeInterval = 6 * 3600
 
-    init(paths: OhMyCPA.Paths = .default) {
+    init(paths: OhMyCPA.Paths = .default, latestReleaseURL: URL = OhMyCPA.latestReleaseAPI) {
         self.paths = paths
+        self.latestReleaseURL = latestReleaseURL
         phase = paths.isInstalled ? .stopped : .notInstalled
         installedVersion = paths.installedVersion
     }
@@ -61,11 +85,15 @@ final class OhMyCPAManager: ObservableObject {
     }
 
     var isBusy: Bool {
-        if busy { return true }
-        switch phase {
-        case .installing, .starting: return true
-        default: return false
-        }
+        releaseProgress != nil || removing || phase == .starting
+    }
+
+    /// Live connection to the CPA backend, separate from the engine's HTTP liveness.
+    func recordingStatus() async -> Bool? {
+        guard isRunning, let process, let settings = runningSettings else { return nil }
+        let health = await Self.health(settings.healthURL)
+        guard self.process === process, isRunning else { return nil }
+        return health?.cpaConnected
     }
 
     // MARK: Dashboard
@@ -75,16 +103,16 @@ final class OhMyCPAManager: ObservableObject {
     }
 
     @discardableResult
-    func openDashboard(console: Bool = false) async -> Bool {
+    func openDashboard() async -> Bool {
+        openingError = nil
         guard await start() else { return false }
         checkForUpdateInBackground()
         guard let dashboardURL else {
-            phase = .failed("Start the DroidProxy server to open the dashboard.")
+            openingError = "Start the DroidProxy server to open the dashboard."
             return false
         }
-        let url = console ? dashboardURL.appendingPathComponent("console") : dashboardURL
-        guard NSWorkspace.shared.open(url) else {
-            phase = .failed("Couldn't open the dashboard in your default browser.")
+        guard NSWorkspace.shared.open(dashboardURL) else {
+            openingError = "Couldn't open the dashboard in your default browser."
             return false
         }
         return true
@@ -156,34 +184,41 @@ final class OhMyCPAManager: ObservableObject {
     /// Downloads and verifies the latest release, writes the settings on first
     /// install (an update keeps both keys and the data), points CLIProxyAPI at
     /// the console's key, and starts it.
-    func install() async -> Bool {
+    func install(_ requestedAction: ReleaseAction = .install) async -> Bool {
         guard !isBusy else { return false }
+        releaseFailure = nil
         guard backendRunning() else {
-            phase = .failed("Start the DroidProxy server before installing Oh My CPA.")
+            releaseFailure = ReleaseFailure(action: requestedAction, reason: "Start the DroidProxy server first.")
             return false
         }
-        busy = true
-        defer { busy = false }
+        var action = requestedAction
+        releaseProgress = ReleaseProgress(action: action, step: .checking)
+        defer { releaseProgress = nil }
         do {
-            phase = .installing(.checking)
             let release = try await fetchLatestRelease()
             latestVersion = release.version
             lastUpdateCheck = Date()
+            if case .update = action {
+                action = .update(release.version)
+                if let installedVersion, !OhMyCPA.isVersion(release.version, newerThan: installedVersion) {
+                    return await ensureStarted()
+                }
+            }
 
-            phase = .installing(.downloading(fraction: 0))
+            releaseProgress = ReleaseProgress(action: action, step: .downloading(fraction: 0))
             let workDir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("droidproxy-omc-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: workDir) }
 
-            let archive = try await OhMyCPADownloader.download(release.assetURL, to: workDir.appendingPathComponent(release.assetName)) { [weak self] fraction in
+            let archive = try await OhMyCPADownloader.download(release.assetURL, to: workDir.appendingPathComponent(release.assetName)) { [weak self, action] fraction in
                 Task { @MainActor in
-                    guard let self, case .installing(.downloading) = self.phase else { return }
-                    self.phase = .installing(.downloading(fraction: fraction))
+                    guard let self, case .downloading? = self.releaseProgress?.step else { return }
+                    self.releaseProgress = ReleaseProgress(action: action, step: .downloading(fraction: fraction))
                 }
             }
 
-            phase = .installing(.verifying)
+            releaseProgress = ReleaseProgress(action: action, step: .verifying)
             let (sumsData, sumsResponse) = try await URLSession.shared.data(for: Self.githubRequest(release.checksumsURL))
             guard (sumsResponse as? HTTPURLResponse)?.statusCode == 200 else {
                 throw InstallError("Couldn't download the release's checksums.txt.")
@@ -200,21 +235,25 @@ final class OhMyCPAManager: ObservableObject {
             }.value
 
             let wasInstalled = isInstalled
-            stopNow()
             try placeFiles(binary: extracted, version: release.version)
+            stopNow()
             installedVersion = release.version
             installationChanged()
 
-            if !wasInstalled { phase = .installing(.restartingBackend) }
+            if !wasInstalled { releaseProgress = ReleaseProgress(action: action, step: .restartingBackend) }
             if !(await applyBackendKey()) {
                 throw InstallError("DroidProxy's backend didn't restart. Start the server, then open Oh My CPA again.")
             }
 
-            phase = .installing(.starting)
-            return await ensureStarted()
+            releaseProgress = ReleaseProgress(action: action, step: .starting)
+            guard await ensureStarted() else {
+                if case .failed(let reason) = phase { throw InstallError(reason) }
+                throw InstallError("Oh My CPA did not start.")
+            }
+            return true
         } catch {
             NSLog("[OhMyCPA] Install failed: %@", error.localizedDescription)
-            phase = .failed((error as? InstallError)?.message ?? error.localizedDescription)
+            releaseFailure = ReleaseFailure(action: action, reason: error.localizedDescription)
             if !isInstalled { installedVersion = nil }
             return false
         }
@@ -283,7 +322,7 @@ final class OhMyCPAManager: ObservableObject {
     }
 
     private func fetchLatestRelease() async throws -> OhMyCPA.Release {
-        var request = Self.githubRequest(OhMyCPA.latestReleaseAPI)
+        var request = Self.githubRequest(latestReleaseURL)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
@@ -315,7 +354,8 @@ final class OhMyCPAManager: ObservableObject {
     /// Starts the console (or confirms it is up) and waits until it answers
     /// its health check.
     func start() async -> Bool {
-        guard !busy else { return false }
+        if isRunning { return true }
+        guard releaseProgress == nil, !removing else { return false }
         return await ensureStarted()
     }
 
@@ -431,7 +471,8 @@ final class OhMyCPAManager: ObservableObject {
     private static func health(_ url: URL) async -> OhMyCPA.Health? {
         var request = URLRequest(url: url, timeoutInterval: 2)
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        guard let (data, _) = try? await URLSession.shared.data(for: request) else { return nil }
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return try? JSONDecoder().decode(OhMyCPA.Health.self, from: data)
     }
 
@@ -442,7 +483,7 @@ final class OhMyCPAManager: ObservableObject {
         clearSession()
         defer {
             self.process = nil
-            if !busy { phase = isInstalled ? .stopped : .notInstalled }
+            phase = isInstalled ? .stopped : .notInstalled
         }
         guard let process, process.isRunning else { self.process = nil; return }
         process.terminate()
@@ -496,8 +537,10 @@ final class OhMyCPAManager: ObservableObject {
 
     func uninstall() async {
         guard !isBusy else { return }
-        busy = true
-        defer { busy = false }
+        removing = true
+        defer { removing = false }
+        releaseFailure = nil
+        openingError = nil
         stopNow()
         Self.killOrphans(of: paths.binary.path)
         do {
@@ -511,7 +554,6 @@ final class OhMyCPAManager: ObservableObject {
         latestVersion = nil
         lastUpdateCheck = nil
         installationChanged()
-        phase = .installing(.restartingBackend)
         guard await applyBackendKey() else {
             phase = .failed("Oh My CPA was removed, but DroidProxy's backend didn't restart.")
             return

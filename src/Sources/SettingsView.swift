@@ -364,7 +364,7 @@ struct SettingsView: View {
     @ObservedObject var providers: ProviderController
     @ObservedObject var ohMyCPA: OhMyCPAManager
     let toggleServer: () -> Void
-    @State private var showingUsageDashboard = false
+    @State private var usageDashboardSheet: UsageDashboardSheet?
     @State private var confirmingUsageUninstall = false
     @ObservedObject private var authManager: AuthManager
     @StateObject private var oauthUsageTracker = OAuthUsageTracker()
@@ -509,17 +509,29 @@ struct SettingsView: View {
         return ""
     }
 
-    private func openUsageDashboard(console: Bool = false) {
-        guard !ohMyCPA.isBusy else {
-            showingUsageDashboard = true
+    private enum UsageDashboardSheet: Identifiable {
+        case dashboard
+        case update(String)
+
+        var updateVersion: String? {
+            if case .update(let version) = self { return version }
+            return nil
+        }
+
+        var id: String { updateVersion ?? "dashboard" }
+    }
+
+    private func openUsageDashboard() {
+        guard !ohMyCPA.isBusy || ohMyCPA.isRunning else {
+            if usageDashboardSheet == nil { usageDashboardSheet = .dashboard }
             return
         }
         guard ohMyCPA.isInstalled else {
-            showingUsageDashboard = true
+            usageDashboardSheet = .dashboard
             return
         }
         Task {
-            showingUsageDashboard = !(await ohMyCPA.openDashboard(console: console))
+            usageDashboardSheet = await ohMyCPA.openDashboard() ? nil : .dashboard
         }
     }
 
@@ -573,19 +585,18 @@ struct SettingsView: View {
                         OhMyCPAHeaderButton(
                             manager: ohMyCPA,
                             onOpen: { openUsageDashboard() },
-                            onOpenConsole: { openUsageDashboard(console: true) },
-                            onShowDetails: { showingUsageDashboard = true },
+                            onUpdate: { usageDashboardSheet = .update($0) },
                             onUninstall: { confirmingUsageUninstall = true }
                         )
                         .confirmationDialog("Uninstall Oh My CPA?", isPresented: $confirmingUsageUninstall) {
                             Button("Uninstall and Delete History", role: .destructive) {
                                 Task {
                                     await ohMyCPA.uninstall()
-                                    if case .failed = ohMyCPA.phase { showingUsageDashboard = true }
+                                    if case .failed = ohMyCPA.phase { usageDashboardSheet = .dashboard }
                                 }
                             }
                         } message: {
-                            Text("This permanently deletes the dashboard’s local request history and settings.")
+                            Text("This permanently deletes all recorded request history and dashboard settings on this Mac.")
                         }
                     }
                 }
@@ -867,10 +878,11 @@ struct SettingsView: View {
         .onDisappear {
             stopMonitoringAuthDirectory()
         }
-        .sheet(isPresented: $showingUsageDashboard) {
+        .sheet(item: $usageDashboardSheet) { sheet in
             OhMyCPASheet(
                 manager: ohMyCPA,
-                onClose: { showingUsageDashboard = false },
+                updateVersion: sheet.updateVersion,
+                onClose: { usageDashboardSheet = nil },
                 onInstalled: { openUsageDashboard() }
             )
         }

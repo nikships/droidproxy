@@ -125,8 +125,8 @@ Dashboard routes require a loopback peer, local `Host`, and same-origin browser 
 | Route under `/droidproxy/dashboard` | Behavior |
 | --- | --- |
 | `GET /` and `GET /<file>` | Serve `Contents/Resources/dashboard/` from the app bundle, with no directory traversal. |
-| `GET /context.json` | App version, engine state and console URL, model names, account metadata (no credentials), and the current `/droidproxy/usage` payload. |
-| `ANY /api/<rest>?<query>` | Relay to the engine with the server's `omc_session` cookie. Stream response bytes as received, retry auth once on 401, and return 503 while the engine is unavailable. |
+| `GET /context.json` | App version, engine state and console URL, model names, account metadata (no credentials), and the current `/droidproxy/usage` payload. `omc.recording` is the engine's live backend connection (`null` if unknown), separate from `omc.running`; quota windows include `overage_billed`. |
+| `ANY /api/<rest>?<query>` | Relay to the engine with the server's `omc_session` cookie. Stream response bytes as received and retry auth once on 401. Local 503s include `reason`: `not_installed`, `starting`, or `failed`. The route can start an installed, stopped engine, but never installs it. |
 | `GET /console` | 302 to the engine's full console, with a host-scoped `omc_session` cookie. |
 
 ## Auth And Providers

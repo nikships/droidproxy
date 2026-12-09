@@ -82,19 +82,44 @@ final class DashboardAPITests: XCTestCase {
         let account = AuthAccount(id: "seat.json", email: nil, login: nil, type: .codex, expired: nil,
                                   filePath: URL(fileURLWithPath: "/private/credentials.json"), isDisabled: true,
                                   organizationName: nil, claudeSeatLabel: nil)
-        let data = DashboardAPI.context(version: "1.2.3", installed: false, running: false, engineVersion: nil,
+        let data = DashboardAPI.context(version: "1.2.3", installed: false, running: false, engineVersion: nil, recording: nil,
                                         models: [model], accounts: [account], usage: usage)
         let context = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(Set(context.keys), ["version", "omc", "models", "accounts", "usage"])
         XCTAssertEqual(context["version"] as? String, "1.2.3")
         XCTAssertEqual(context["omc"] as? NSDictionary, ["installed": false, "running": false, "version": NSNull(),
-                                                        "consoleURL": prefix + "/console"])
+                                                        "recording": NSNull(), "consoleURL": prefix + "/console"])
         XCTAssertEqual(context["models"] as? [[String: String]], [["id": model.baseModel, "name": model.displayName,
                                                                   "provider": model.providerKey]])
         XCTAssertEqual(context["accounts"] as? [NSDictionary], [["provider": "codex", "id": "seat.json", "label": "seat.json",
                                                                   "email": NSNull(), "disabled": true, "expired": false]])
         XCTAssertEqual(context["usage"] as? NSDictionary, try JSONSerialization.jsonObject(with: usage) as? NSDictionary)
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("credentials.json"))
+    }
+
+    func testContextSeparatesRecordingFromEngineLiveness() throws {
+        for recording in [true, false] {
+            let data = DashboardAPI.context(version: "1", installed: true, running: true, engineVersion: "0.4.25",
+                                            recording: recording, models: [], accounts: [], usage: Data("{}".utf8))
+            let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let omc = try XCTUnwrap(root["omc"] as? [String: Any])
+            XCTAssertEqual(omc["running"] as? Bool, true)
+            XCTAssertEqual(omc["recording"] as? Bool, recording)
+        }
+    }
+
+    func testUnavailableReasonsAreMachineReadable() throws {
+        let cases: [(DashboardAPI.UnavailableReason, String)] = [
+            (.notInstalled, "not_installed"), (.starting, "starting"), (.failed, "failed")
+        ]
+        for (state, reason) in cases {
+            let wire = DashboardAPI.unavailable(state)
+            XCTAssertTrue(String(decoding: wire, as: UTF8.self).hasPrefix("HTTP/1.1 503 Service Unavailable\r\n"))
+            let separator = try XCTUnwrap(wire.range(of: DashboardAPI.headerEnd))
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(wire[separator.upperBound...])) as? [String: String])
+            XCTAssertEqual(body["reason"], reason)
+            XCTAssertFalse(try XCTUnwrap(body["error"]).isEmpty)
+        }
     }
 
     func testConsoleRedirectSetsOnlyHostScopedSessionCookie() throws {

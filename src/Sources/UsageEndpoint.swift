@@ -97,7 +97,8 @@ enum UsageEndpoint {
                     "used_percent": window.usedPercent.map(rounded) ?? NSNull(),
                     "remaining_percent": window.remainingPercent.map(rounded) ?? NSNull(),
                     "resets_at": iso(window.resetDate),
-                    "resets_in_seconds": window.resetDate.map { max(0, Int($0.timeIntervalSince(now))) } ?? NSNull()
+                    "resets_in_seconds": window.resetDate.map { max(0, Int($0.timeIntervalSince(now))) } ?? NSNull(),
+                    "overage_billed": window.overageBilled == true
                 ]
             }
             return [

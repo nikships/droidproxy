@@ -206,7 +206,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         copyURLItem.tag = MenuTag.copyURL
         menu.addItem(copyURLItem)
 
-        let dashboardItem = NSMenuItem(title: "Open Dashboard", action: #selector(openDashboard), keyEquivalent: "d")
+        let dashboardItem = NSMenuItem(title: "Open CLIProxyAPI Management", action: #selector(openDashboard), keyEquivalent: "d")
         dashboardItem.isEnabled = false
         dashboardItem.tag = MenuTag.dashboard
         menu.addItem(dashboardItem)
@@ -419,7 +419,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
 
     @objc func openUsageDashboard() {
         Task { @MainActor in
-            if !(await ohMyCPA.openDashboard()), case .failed(let reason) = ohMyCPA.phase {
+            guard !(await ohMyCPA.openDashboard()) else { return }
+            if let reason = ohMyCPA.openingError {
+                showNotification(title: "Couldn’t Open Usage Dashboard", body: reason)
+            } else if case .failed(let reason) = ohMyCPA.phase {
                 showNotification(title: "Couldn’t Open Usage Dashboard", body: reason)
             }
         }
