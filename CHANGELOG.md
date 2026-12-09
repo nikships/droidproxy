@@ -6,6 +6,9 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added (Usage Dashboard)
+- **Optional DroidProxy Usage Dashboard (macOS)** — Install from the new Settings header button. See estimated spend, token and cache usage, latency, request history, and quotas across your models and accounts. Oh My CPA runs locally and records traffic from CLIProxyAPI; direct Grok and Copilot calls are not recorded. Updates keep your history, and uninstall removes it.
+
 ### Added (Mistral)
 - **Mistral provider** -- Sign in with Mistral (browser flow copied from the Vibe CLI, which ends in an ordinary long-lived API key billed to your plan's Vibe Code usage) or paste a Vibe/Studio key. Several accounts are supported with per-account disable and remove, and requests fail over between keys. Registers `mistral-large-4`, `mistral-medium-3-5`, `mistral-small-latest`, `zai-glm-5-3`, and `zai-glm-5-3-flash` as Factory custom models over Chat Completions through CLIProxyAPI's `openai-compatibility` support (no backend upgrade needed). Keys live in `~/.droidproxy/mistral/accounts.json` (0600), never in `~/.cli-proxy-api`. Usage comes from the undocumented `GET /v1/billing/budget` endpoint (the Vibe CLI's own read): the monthly Vibe and API budgets render as gauges in **OAuth Quota Usage**, feed `GET /droidproxy/usage`, and drive budget-based availability in `GET /models`. A key without the org-usage permission gets HTTP 403/404 there and reports `unknown`. The browser flow is undocumented and can change; the pasted key keeps working regardless. Reasoning levels follow Mistral's docs and have not been verified live yet.
 - **One shared `openai-compatibility` block** -- Meta Muse and Mistral now contribute entries to a single block written by `OpenAICompatibilityConfig`, because the backend rejects a repeated top-level key. Meta-only output is byte-identical to before.

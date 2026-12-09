@@ -362,6 +362,10 @@ struct SettingsView: View {
     @ObservedObject var serverManager: ServerManager
     @ObservedObject var copilotGateway: CopilotGatewayManager
     @ObservedObject var providers: ProviderController
+    @ObservedObject var ohMyCPA: OhMyCPAManager
+    let toggleServer: () -> Void
+    @State private var usageDashboardSheet: UsageDashboardSheet?
+    @State private var confirmingUsageUninstall = false
     @ObservedObject private var authManager: AuthManager
     @StateObject private var oauthUsageTracker = OAuthUsageTracker()
     @State private var launchAtLogin = false
@@ -405,10 +409,12 @@ struct SettingsView: View {
     private let mistralSelectionColor = Color(red: 0xFA/255, green: 0x52/255, blue: 0x0F/255)
     private let oledFooterText = Color(red: 0xA8/255, green: 0xA8/255, blue: 0xA8/255)
 
-    init(providers: ProviderController) {
+    init(providers: ProviderController, ohMyCPA: OhMyCPAManager, toggleServer: @escaping () -> Void) {
         self.serverManager = providers.serverManager
         self.copilotGateway = providers.copilotGateway
         self.providers = providers
+        self.ohMyCPA = ohMyCPA
+        self.toggleServer = toggleServer
         self.authManager = providers.authManager
         let selected = CopilotModelPreferences.selectedModelIDs
         _copilotModelSlots = State(
@@ -503,6 +509,32 @@ struct SettingsView: View {
         return ""
     }
 
+    private enum UsageDashboardSheet: Identifiable {
+        case dashboard
+        case update(String)
+
+        var updateVersion: String? {
+            if case .update(let version) = self { return version }
+            return nil
+        }
+
+        var id: String { updateVersion ?? "dashboard" }
+    }
+
+    private func openUsageDashboard() {
+        guard !ohMyCPA.isBusy || ohMyCPA.isRunning else {
+            if usageDashboardSheet == nil { usageDashboardSheet = .dashboard }
+            return
+        }
+        guard ohMyCPA.isInstalled else {
+            usageDashboardSheet = .dashboard
+            return
+        }
+        Task {
+            usageDashboardSheet = await ohMyCPA.openDashboard() ? nil : .dashboard
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
@@ -550,6 +582,22 @@ struct SettingsView: View {
                         .buttonStyle(.plain)
                         .help(oledTheme ? "Switch to Liquid Glass theme" : "Switch to OLED black theme")
                         .pointingHandCursor()
+                        OhMyCPAHeaderButton(
+                            manager: ohMyCPA,
+                            onOpen: { openUsageDashboard() },
+                            onUpdate: { usageDashboardSheet = .update($0) },
+                            onUninstall: { confirmingUsageUninstall = true }
+                        )
+                        .confirmationDialog("Uninstall Oh My CPA?", isPresented: $confirmingUsageUninstall) {
+                            Button("Uninstall and Delete History", role: .destructive) {
+                                Task {
+                                    await ohMyCPA.uninstall()
+                                    if case .failed = ohMyCPA.phase { usageDashboardSheet = .dashboard }
+                                }
+                            }
+                        } message: {
+                            Text("This permanently deletes all recorded request history and dashboard settings on this Mac.")
+                        }
                     }
                 }
                 .padding(.top, 12)
@@ -561,13 +609,7 @@ struct SettingsView: View {
                     HStack {
                         Text("Server status")
                         Spacer()
-                        Button(action: {
-                            if serverManager.isRunning {
-                                serverManager.stop()
-                            } else {
-                                serverManager.start { _ in }
-                            }
-                        }) {
+                        Button(action: toggleServer) {
                             HStack(spacing: 6) {
                                 Circle()
                                     .fill(serverManager.isRunning ? Color.green : Color.red)
@@ -835,6 +877,14 @@ struct SettingsView: View {
         }
         .onDisappear {
             stopMonitoringAuthDirectory()
+        }
+        .sheet(item: $usageDashboardSheet) { sheet in
+            OhMyCPASheet(
+                manager: ohMyCPA,
+                updateVersion: sheet.updateVersion,
+                onClose: { usageDashboardSheet = nil },
+                onInstalled: { openUsageDashboard() }
+            )
         }
         .alert("Authentication Result", isPresented: $showingAuthResult) {
             Button("OK", role: .cancel) { }

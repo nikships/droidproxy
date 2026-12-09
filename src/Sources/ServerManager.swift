@@ -49,6 +49,10 @@ class ServerManager: ObservableObject {
     private var mistralAccountsObserver: AnyCancellable?
     @Published private(set) var isRunning = false
     private(set) var port = 8317
+    /// The `MANAGEMENT_PASSWORD` the running backend was launched with (the
+    /// Oh My CPA console's key), so installing the console can tell whether a
+    /// restart is needed.
+    private var launchedManagementKey: String?
 
     /// Provider enabled states - when disabled, models are excluded via oauth-excluded-models
     @Published var enabledProviders: [String: Bool] = [:] {
@@ -204,6 +208,14 @@ class ServerManager: ObservableObject {
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: bundledPath)
             proc.arguments = ["-config", configPath]
+            // Enables CLIProxyAPI's management routes and panel, including remote
+            // management if the backend is bound off-loopback. This doesn't
+            // change the user's config secret.
+            var environment = ProcessInfo.processInfo.environment
+            let managementKey = OhMyCPA.managementKey()
+            environment["MANAGEMENT_PASSWORD"] = managementKey
+            proc.environment = environment
+            self.launchedManagementKey = managementKey
 
             let outputPipe = Pipe()
             let errorPipe = Pipe()
@@ -257,6 +269,21 @@ class ServerManager: ObservableObject {
         }
     }
     
+    /// Restarts a running backend whose launch key differs from the Oh My CPA
+    /// console's current key. A stopped backend picks the key up when it starts.
+    func applyManagementKey(completion: @escaping (Bool) -> Void) {
+        let wanted = OhMyCPA.managementKey()
+        guard isRunning, wanted != launchedManagementKey else {
+            completion(true)
+            return
+        }
+        addLog("Restarting the backend to apply the Oh My CPA management key change")
+        stop { [weak self] in
+            guard let self else { return completion(false) }
+            self.start(completion: completion)
+        }
+    }
+
     func stop(completion: (() -> Void)? = nil) {
         guard let process = process else {
             DispatchQueue.main.async {

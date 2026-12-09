@@ -1,0 +1,528 @@
+import AppKit
+import SwiftUI
+
+/// Factory's product palette (factory-design tokens.json, dark set). Used only
+/// by the Oh My CPA surfaces.
+enum FactoryTheme {
+    static let base = Color(red: 0x02 / 255, green: 0x02 / 255, blue: 0x02 / 255)
+    static let surface = Color(red: 0x0A / 255, green: 0x0A / 255, blue: 0x0A / 255)
+    static let raised = Color(red: 0x10 / 255, green: 0x10 / 255, blue: 0x10 / 255)
+    static let border = Color.white.opacity(0.09)
+    static let borderStrong = Color.white.opacity(0.18)
+    static let text = Color(red: 0xEE / 255, green: 0xEE / 255, blue: 0xEE / 255)
+    static let textSecondary = Color(red: 0x8C / 255, green: 0x8C / 255, blue: 0x8C / 255)
+    static let textTertiary = Color.white.opacity(0.32)
+    static let accent = Color(red: 0xEE / 255, green: 0x60 / 255, blue: 0x18 / 255)
+    static let accentBright = Color(red: 0xEF / 255, green: 0x6F / 255, blue: 0x2E / 255)
+    static let danger = Color(red: 0xEF / 255, green: 0x44 / 255, blue: 0x44 / 255)
+    static let radius: CGFloat = 3
+    static let motion = Animation.timingCurve(0.4, 0, 0.2, 1, duration: 0.15)
+
+    static func mono(_ size: CGFloat, _ weight: Font.Weight = .medium) -> Font {
+        .system(size: size, weight: weight, design: .monospaced)
+    }
+}
+
+/// The Oh My CPA mark (apps/web/public/favicon.svg, viewBox 2 2 60 60): a
+/// squared ring and the "reading" block in its lower-right corner.
+struct OhMyCPAMark: View {
+    var ink: Color
+    var reading: Color
+
+    var body: some View {
+        ZStack {
+            OhMyCPAMarkShape(part: .ring).fill(ink)
+            OhMyCPAMarkShape(part: .reading).fill(reading)
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .accessibilityHidden(true)
+    }
+}
+
+struct OhMyCPAMarkShape: Shape {
+    enum Part { case ring, reading }
+    let part: Part
+
+    func path(in rect: CGRect) -> Path {
+        let scale = min(rect.width, rect.height) / 60
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + (x - 2) * scale, y: rect.minY + (y - 2) * scale)
+        }
+        var path = Path()
+        switch part {
+        case .ring:
+            path.move(to: p(13, 2))
+            path.addLine(to: p(51, 2))
+            path.addArc(tangent1End: p(62, 2), tangent2End: p(62, 13), radius: 11 * scale)
+            path.addLine(to: p(62, 30))
+            path.addLine(to: p(47, 30))
+            path.addLine(to: p(47, 19))
+            path.addArc(tangent1End: p(47, 17), tangent2End: p(45, 17), radius: 2 * scale)
+            path.addLine(to: p(19, 17))
+            path.addArc(tangent1End: p(17, 17), tangent2End: p(17, 19), radius: 2 * scale)
+            path.addLine(to: p(17, 45))
+            path.addArc(tangent1End: p(17, 47), tangent2End: p(19, 47), radius: 2 * scale)
+            path.addLine(to: p(26, 47))
+            path.addLine(to: p(26, 62))
+            path.addLine(to: p(13, 62))
+            path.addArc(tangent1End: p(2, 62), tangent2End: p(2, 51), radius: 11 * scale)
+            path.addLine(to: p(2, 13))
+            path.addArc(tangent1End: p(2, 2), tangent2End: p(13, 2), radius: 11 * scale)
+        case .reading:
+            path.move(to: p(47, 36))
+            path.addLine(to: p(62, 36))
+            path.addLine(to: p(62, 51))
+            path.addArc(tangent1End: p(62, 62), tangent2End: p(51, 62), radius: 11 * scale)
+            path.addLine(to: p(32, 62))
+            path.addLine(to: p(32, 47))
+            path.addLine(to: p(45, 47))
+            path.addArc(tangent1End: p(47, 47), tangent2End: p(47, 45), radius: 2 * scale)
+        }
+        path.closeSubpath()
+        return path
+    }
+}
+
+// MARK: - Header button
+
+/// The title-bar button installs the engine on first use, then opens the
+/// DroidProxy usage dashboard. The mark's corner turns orange while it runs.
+struct OhMyCPAHeaderButton: View {
+    @ObservedObject var manager: OhMyCPAManager
+    let onOpen: () -> Void
+    let onUpdate: (String) -> Void
+    let onUninstall: () -> Void
+    @State private var hovering = false
+
+    private var failed: Bool {
+        if case .failed = manager.phase { return true }
+        return false
+    }
+
+    var body: some View {
+        Button(action: onOpen) {
+            ZStack {
+                if manager.isBusy && !manager.isRunning {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.8)
+                } else {
+                    OhMyCPAMark(
+                        ink: hovering ? FactoryTheme.text : Color.white.opacity(0.75),
+                        reading: manager.isRunning ? FactoryTheme.accent : (failed ? FactoryTheme.danger : Color.white.opacity(0.35))
+                    )
+                    .frame(width: 13, height: 13)
+                }
+            }
+            .frame(width: 26, height: 26)
+            .background(
+                RoundedRectangle(cornerRadius: FactoryTheme.radius, style: .continuous)
+                    .fill(Color.white.opacity(hovering ? 0.10 : 0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: FactoryTheme.radius, style: .continuous)
+                    .strokeBorder(hovering ? FactoryTheme.accent.opacity(0.8) : FactoryTheme.borderStrong, lineWidth: 1)
+            )
+            .overlay(alignment: .topTrailing) {
+                if manager.updateAvailable {
+                    Circle()
+                        .fill(FactoryTheme.accent)
+                        .frame(width: 5, height: 5)
+                        .offset(x: -3, y: 3)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { manager.checkForUpdateInBackground() }
+            withAnimation(FactoryTheme.motion) { hovering = inside }
+        }
+        .pointingHandCursor()
+        .help("Usage dashboard")
+        .accessibilityLabel("Usage dashboard")
+        .accessibilityHint(manager.isInstalled ? "Opens the request analytics dashboard" : "Offers to install the request analytics dashboard")
+        .contextMenu {
+            if manager.isInstalled {
+                Button("Open Dashboard", action: onOpen)
+                if manager.updateAvailable, let latest = manager.latestVersion {
+                    Button("Update to v\(latest)") { onUpdate(latest) }
+                        .disabled(manager.isBusy)
+                }
+                Button("Uninstall…", action: onUninstall)
+                    .disabled(manager.isBusy)
+            }
+        }
+    }
+}
+
+// MARK: - Sheet
+
+/// Install prompt, install progress, and the failure view, in Factory's
+/// product style: flat surfaces, hairlines, uppercase mono chrome.
+struct OhMyCPASheet: View {
+    @ObservedObject var manager: OhMyCPAManager
+    let updateVersion: String?
+    let onClose: () -> Void
+    let onInstalled: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            Rectangle().fill(FactoryTheme.border).frame(height: 1)
+            VStack(alignment: .leading, spacing: 18) {
+                content
+            }
+            .padding(20)
+            Rectangle().fill(FactoryTheme.border).frame(height: 1)
+            footer
+        }
+        .frame(width: 460)
+        .background(FactoryTheme.surface)
+        .preferredColorScheme(.dark)
+        .interactiveDismissDisabled(manager.isBusy)
+    }
+
+    private var installed: Bool { manager.isInstalled }
+    private var releaseFailure: OhMyCPAManager.ReleaseFailure? {
+        guard let failure = manager.releaseFailure,
+              failure.action.updateVersion != nil ? updateVersion != nil : updateVersion == nil else { return nil }
+        return failure
+    }
+
+    private static let restartNotice = "DroidProxy’s backend restarts once (a couple of seconds); requests in flight may fail and Droid retries them."
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            OhMyCPAMark(ink: FactoryTheme.text, reading: FactoryTheme.accent)
+                .frame(width: 14, height: 14)
+            Text("DROIDPROXY USAGE")
+                .font(FactoryTheme.mono(11, .semibold))
+                .tracking(1.4)
+                .foregroundColor(FactoryTheme.text)
+            if let version = manager.installedVersion {
+                Text("V\(version)")
+                    .font(FactoryTheme.mono(10))
+                    .tracking(0.8)
+                    .foregroundColor(FactoryTheme.textTertiary)
+            }
+            Spacer()
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(FactoryTheme.textSecondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
+            .disabled(manager.isBusy)
+            .help("Close")
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let current = manager.releaseProgress {
+            progress(current.step, title: current.action.updateVersion.map { "Updating to v\($0)" } ?? "Setting up the usage dashboard")
+        } else if manager.phase == .starting {
+            progress(.starting, title: "Starting the dashboard engine")
+        } else if let failure = releaseFailure {
+            failureContent(failure.action.updateVersion.map { "Update to v\($0) didn’t finish" } ?? "Install didn’t finish",
+                           reason: failure.reason)
+        } else if let version = updateVersion {
+            updatePrompt(version)
+        } else if let error = manager.openingError {
+            failureContent("Couldn’t open the dashboard", reason: error)
+        } else if case .failed(let reason) = manager.phase {
+            failureContent(installed ? "Oh My CPA isn’t running" : "Oh My CPA is unavailable", reason: reason)
+        } else if installed {
+            installedSummary
+        } else {
+            intro
+        }
+    }
+
+    // MARK: Intro
+
+    private var intro: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("See what your Droid requests cost")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(FactoryTheme.text)
+                Text("Track estimated spend, tokens, prompt-cache usage, and latency across your Factory models and accounts. See quota and request history in one local dashboard.")
+                    .font(.system(size: 12))
+                    .foregroundColor(FactoryTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            section("01", "WHAT INSTALL DOES") {
+                bullet("Downloads and verifies Oh My CPA, the open-source data engine.")
+                bullet("Runs the engine on this Mac only, alongside DroidProxy.")
+                bullet(Self.restartNotice)
+            }
+
+            section("02", "GOOD TO KNOW") {
+                bullet("History comes from DroidProxy’s CLIProxyAPI backend. Requests routed directly to Grok or Copilot aren’t recorded.")
+                bullet("Your usage history is stored on this Mac.")
+            }
+
+        }
+    }
+
+    // MARK: Installed
+
+    private var installedSummary: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(manager.phase == .running ? "Oh My CPA is running" : "Oh My CPA is installed")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(FactoryTheme.text)
+                if let url = manager.dashboardURL {
+                    Text(url.absoluteString)
+                        .font(FactoryTheme.mono(11))
+                        .foregroundColor(FactoryTheme.textSecondary)
+                        .textSelection(.enabled)
+                }
+            }
+        }
+    }
+
+    private func updatePrompt(_ version: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Update Oh My CPA to v\(version)")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(FactoryTheme.text)
+            Text("Updating keeps your recorded history and settings. If the connection key changes, \(Self.restartNotice)")
+                .font(.system(size: 12))
+                .foregroundColor(FactoryTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // MARK: Progress
+
+    private func progress(_ step: OhMyCPAManager.InstallStep, title: String) -> some View {
+        let label: String
+        switch step {
+        case .checking: label = "CHECKING FOR RELEASE"
+        case .downloading: label = "DOWNLOADING OH MY CPA"
+        case .verifying: label = "VERIFYING DOWNLOAD"
+        case .restartingBackend: label = "RESTARTING DROIDPROXY BACKEND"
+        case .starting: label = "STARTING DATA ENGINE"
+        }
+        return VStack(alignment: .leading, spacing: 16) {
+            Text(title)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(FactoryTheme.text)
+            HStack(spacing: 8) {
+                Text(label)
+                    .font(FactoryTheme.mono(10, .semibold))
+                    .tracking(1.2)
+                    .foregroundColor(FactoryTheme.text)
+                Spacer()
+                if case .downloading(let fraction) = step {
+                    Text("\(Int(min(max(fraction, 0), 1) * 100))%")
+                        .font(FactoryTheme.mono(10))
+                        .foregroundColor(FactoryTheme.text)
+                        .monospacedDigit()
+                } else {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+            if case .downloading(let fraction) = step {
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(FactoryTheme.border)
+                        Rectangle().fill(FactoryTheme.accent)
+                            .frame(width: geometry.size.width * CGFloat(min(max(fraction, 0), 1)))
+                    }
+                }
+                .frame(height: 2)
+                .animation(.linear(duration: 0.12), value: fraction)
+            }
+        }
+    }
+
+    // MARK: Failure
+
+    private func failureContent(_ title: String, reason: String) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(title)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(FactoryTheme.text)
+            Text(reason)
+                .font(FactoryTheme.mono(11))
+                .foregroundColor(FactoryTheme.text)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: FactoryTheme.radius).fill(FactoryTheme.danger.opacity(0.08)))
+                .overlay(RoundedRectangle(cornerRadius: FactoryTheme.radius).strokeBorder(FactoryTheme.danger.opacity(0.45), lineWidth: 1))
+            if manager.isRunning {
+                Text("The existing dashboard is still running.")
+                    .font(.system(size: 12))
+                    .foregroundColor(FactoryTheme.textSecondary)
+            }
+            if installed {
+                HStack(spacing: 8) {
+                    if !manager.isRunning {
+                        FactoryButton("RESTART", style: .secondary) {
+                            Task { await manager.restart(); if manager.isRunning { onClose() } }
+                        }
+                    }
+                    if FileManager.default.fileExists(atPath: manager.paths.log.path) {
+                        FactoryButton("SHOW LOG", style: .quiet) { NSWorkspace.shared.open(manager.paths.log) }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Footer
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            Link(destination: URL(string: "https://github.com/\(OhMyCPA.repository)")!) {
+                HStack(spacing: 4) {
+                    Text("GITHUB")
+                    Image(systemName: "arrow.up.right").font(.system(size: 8, weight: .semibold))
+                }
+                .font(FactoryTheme.mono(10, .medium))
+                .tracking(1)
+                .foregroundColor(FactoryTheme.textTertiary)
+            }
+            .pointingHandCursor()
+            .help("github.com/\(OhMyCPA.repository) (MIT). Made by WizisCool, not by DroidProxy.")
+            Spacer()
+            actions
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if manager.isBusy {
+            EmptyView()
+        } else if let failure = releaseFailure {
+            FactoryButton("CLOSE", style: .secondary, action: onClose)
+            FactoryButton(failure.action.updateVersion != nil ? "RETRY UPDATE" : "RETRY INSTALL", style: .primary) {
+                install(failure.action)
+            }
+        } else if let version = updateVersion {
+            FactoryButton("NOT NOW", style: .secondary, action: onClose)
+            FactoryButton("UPDATE TO V\(version)", style: .primary) { install(.update(version)) }
+        } else if installed {
+            FactoryButton("CLOSE", style: .secondary, action: onClose)
+            FactoryButton("OPEN DASHBOARD", style: .primary, action: onInstalled)
+        } else {
+            FactoryButton("NOT NOW", style: .secondary, action: onClose)
+            FactoryButton("INSTALL & OPEN", style: .primary) { install(.install) }
+        }
+    }
+
+    private func install(_ action: OhMyCPAManager.ReleaseAction) {
+        Task {
+            guard await manager.install(action) else { return }
+            if action.updateVersion == nil { onInstalled() } else { onClose() }
+        }
+    }
+
+    // MARK: Pieces
+
+    private func section<Content: View>(_ index: String, _ title: String, @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(index)
+                    .font(FactoryTheme.mono(10, .semibold))
+                    .foregroundColor(FactoryTheme.accent)
+                Text(title)
+                    .font(FactoryTheme.mono(10, .semibold))
+                    .tracking(1.2)
+                    .foregroundColor(FactoryTheme.textSecondary)
+            }
+            VStack(alignment: .leading, spacing: 6) { content() }
+        }
+    }
+
+    private func bullet(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Rectangle().fill(FactoryTheme.textTertiary).frame(width: 4, height: 1).offset(y: -3)
+            Text(text)
+                .font(.system(size: 12))
+                .foregroundColor(FactoryTheme.text.opacity(0.88))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// Factory button: primary inverts against the dark surface (light fill,
+/// dark uppercase mono label, trailing arrow); secondary is a hairline
+/// outline that warms to orange on hover.
+struct FactoryButton: View {
+    enum Style { case primary, secondary, quiet }
+    let title: String
+    let style: Style
+    let action: () -> Void
+    @State private var hovering = false
+
+    init(_ title: String, style: Style, action: @escaping () -> Void) {
+        self.title = title
+        self.style = style
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(title)
+                if style == .primary { Text("→") }
+            }
+            .font(FactoryTheme.mono(10, .semibold))
+            .tracking(1.2)
+            .foregroundColor(foreground)
+            .padding(.horizontal, style == .quiet ? 6 : 12)
+            .frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: FactoryTheme.radius, style: .continuous).fill(fill))
+            .overlay(
+                RoundedRectangle(cornerRadius: FactoryTheme.radius, style: .continuous)
+                    .strokeBorder(stroke, lineWidth: style == .quiet ? 0 : 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut(style == .primary ? .defaultAction : nil)
+        .onHover { inside in withAnimation(FactoryTheme.motion) { hovering = inside } }
+        .pointingHandCursor()
+    }
+
+    private var foreground: Color {
+        switch style {
+        case .primary: return FactoryTheme.base
+        case .secondary: return hovering ? FactoryTheme.accentBright : FactoryTheme.text
+        case .quiet: return hovering ? FactoryTheme.text : FactoryTheme.textTertiary
+        }
+    }
+
+    private var fill: Color {
+        switch style {
+        case .primary: return hovering ? Color.white : FactoryTheme.text
+        case .secondary: return FactoryTheme.raised
+        case .quiet: return .clear
+        }
+    }
+
+    private var stroke: Color {
+        switch style {
+        case .primary: return .clear
+        case .secondary: return hovering ? FactoryTheme.accent : FactoryTheme.borderStrong
+        case .quiet: return .clear
+        }
+    }
+}
