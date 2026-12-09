@@ -296,6 +296,15 @@ class ThinkingProxy {
         let httpVersion = parts[2]
         NSLog("[ThinkingProxy] Incoming request: \(method) \(path)")
 
+        if method == "GET", let ticket = OhMyCPAHandoff.ticket(forRequestPath: path) {
+            let response = OhMyCPAHandoff.response(
+                for: OhMyCPAHandoff.shared.redeem(ticket),
+                fallback: OhMyCPAHandoff.shared.lastLocation
+            )
+            connection.send(content: response, completion: .contentProcessed({ _ in connection.cancel() }))
+            return
+        }
+
         if method == "GET", let usageFilter = UsageEndpoint.filter(forRequestPath: path) {
             Task {
                 let response = await UsageEndpoint.respond(to: usageFilter)

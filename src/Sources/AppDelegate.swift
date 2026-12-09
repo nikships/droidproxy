@@ -12,6 +12,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
     var thinkingProxy: ThinkingProxy!
     var copilotGateway: CopilotGatewayManager!
     var providerController: ProviderController!
+    var ohMyCPA: OhMyCPAManager!
     private let notificationCenter = UNUserNotificationCenter.current()
     private let updaterController: SPUStandardUpdaterController
     private var updaterStarted: Bool
@@ -53,6 +54,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
             copilotGateway: copilotGateway
         )
         providerController.openSettingsWindow = { [weak self] in self?.openSettings() }
+        setupOhMyCPA()
         startControlAPI()
 
         // Warm commonly used icons to avoid first-use disk hits
@@ -88,6 +90,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         )
     }
     
+    private func setupOhMyCPA() {
+        ohMyCPA = OhMyCPAManager()
+        ohMyCPA.applyBackendKey = { [weak self] in
+            guard let serverManager = self?.serverManager else { return false }
+            return await withCheckedContinuation { continuation in
+                serverManager.applyManagementKey { continuation.resume(returning: $0) }
+            }
+        }
+        ohMyCPA.proxyPort = { [weak self] in
+            guard let proxy = self?.thinkingProxy, proxy.isRunning else { return nil }
+            return proxy.proxyPort
+        }
+    }
+
     private func preloadIcons() {
         let serviceIconSize = NSSize(width: 20, height: 20)
         let iconsToPreload: [(name: String, size: NSSize)] = [
@@ -279,7 +295,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
             self?.applyTheme(to: win)
         }
 
-        let contentView = SettingsView(providers: providerController)
+        let contentView = SettingsView(providers: providerController, ohMyCPA: ohMyCPA)
         window.contentView = NSHostingView(rootView: contentView)
 
         settingsWindow = window
@@ -320,6 +336,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
                 DispatchQueue.main.async {
                     if success {
                         self?.updateMenuBarStatus()
+                        self?.ohMyCPA.startIfInstalled()
                         // User always connects to 8317 (thinking proxy)
                         if !LaunchContext.isDroidOffice {
                             self?.showNotification(title: "Server Started", body: "DroidProxy is now running")
@@ -429,6 +446,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         // Stop servers and give cleanup a moment before actually terminating.
         stopServersIfRunning()
         copilotGateway.stop()
+        ohMyCPA.stopNow()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             NSApp.terminate(nil)
         }
@@ -443,6 +461,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         windowPrimer?.stop()
         stopServersIfRunning()
         copilotGateway.stop()
+        ohMyCPA.stopNow()
         ControlDiscovery.remove()
         RequestJournal.shared.flush()
     }
@@ -450,6 +469,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         stopServersIfRunning()
         copilotGateway.stop()
+        ohMyCPA.stopNow()
         return .terminateNow
     }
 
