@@ -283,9 +283,8 @@ enum DroidProxyModelCatalog {
                 factoryBaseModelID: "claude-haiku-5-5"
             ),
 
-            // Keep the conservative Codex input cap (Codex's own catalog gives
-            // Astra a 272k window on subscriptions) until CLIProxyAPI publishes
-            // subscription-specific context limits.
+            // Use Codex's 272k Astra subscription window as the input cap
+            // until CLIProxyAPI publishes its subscription-specific limits.
             DroidProxyModelDefinition(
                 baseModel: "gpt-6.3-astra",
                 idSlug: "gpt-6.3-astra",
