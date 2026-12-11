@@ -283,12 +283,13 @@ enum DroidProxyModelCatalog {
                 factoryBaseModelID: "claude-haiku-5-5"
             ),
 
-            // Keep the conservative Codex input cap for the 6.2 upgrades until
-            // CLIProxyAPI publishes their subscription-specific context limits.
+            // Keep the conservative Codex input cap (Codex's own catalog gives
+            // Astra a 272k window on subscriptions) until CLIProxyAPI publishes
+            // subscription-specific context limits.
             DroidProxyModelDefinition(
-                baseModel: "gpt-6.2-astra",
-                idSlug: "gpt-6.2-astra",
-                displayName: "GPT 6.2 Astra",
+                baseModel: "gpt-6.3-astra",
+                idSlug: "gpt-6.3-astra",
+                displayName: "GPT 6.3 Astra",
                 maxOutputTokens: 128000,
                 maxContextLimit: 272_000,
                 provider: "openai",
@@ -297,6 +298,8 @@ enum DroidProxyModelCatalog {
                 kind: .codex,
                 levels: gpt6Levels,
                 defaultLevelValue: "xhigh",
+                // Factory has no built-in gpt-6.3-astra yet; 6.2 Astra carries the
+                // same effort levels and the closest prompts and tools.
                 factoryBaseModelID: "gpt-6.2-astra"
             ),
             DroidProxyModelDefinition(

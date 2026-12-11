@@ -29,7 +29,7 @@ final class FactoryModelPreferencesTests: XCTestCase {
         XCTAssertTrue(ids.contains("custom:droidproxy:fable-5-2"))
     }
 
-    func testGpt62ReplacementsKeepOptOutsAndCanBeReenabled() {
+    func testAstraAndSolReplacementsKeepOptOutsAndCanBeReenabled() {
         let suiteName = "FactoryModelPreferencesTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -37,18 +37,28 @@ final class FactoryModelPreferencesTests: XCTestCase {
                      forKey: FactoryModelPreferences.disabledModelSlugsKey)
 
         XCTAssertEqual(FactoryModelPreferences.disabledModelSlugs(in: defaults),
-                       ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"])
+                       ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"])
         let entries = DroidProxyModelCatalog.settingsModels(
             providerIsEnabled: { $0 == "codex" },
             disabledModelSlugs: FactoryModelPreferences.disabledModelSlugs(in: defaults)
         )
         XCTAssertEqual(entries.compactMap { $0["model"] as? String }, ["gpt-6.1-terra"])
 
-        for slug in ["gpt-6.2-astra", "gpt-6.2-sol"] {
+        for slug in ["gpt-6.3-astra", "gpt-6.2-sol"] {
             XCTAssertFalse(FactoryModelPreferences.isEnabled(slug: slug, in: defaults))
             FactoryModelPreferences.setEnabled(true, slug: slug, in: defaults)
             XCTAssertTrue(FactoryModelPreferences.isEnabled(slug: slug, in: defaults))
         }
         XCTAssertEqual(FactoryModelPreferences.disabledModelSlugs(in: defaults), ["gpt-6-luna"])
+    }
+
+    func testGpt62AstraOptOutFollowsGpt63Astra() {
+        let suiteName = "FactoryModelPreferencesTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(["gpt-6.2-astra"], forKey: FactoryModelPreferences.disabledModelSlugsKey)
+
+        XCTAssertEqual(FactoryModelPreferences.disabledModelSlugs(in: defaults), ["gpt-6.3-astra"])
+        XCTAssertFalse(FactoryModelPreferences.isEnabled(slug: "gpt-6.3-astra", in: defaults))
     }
 }

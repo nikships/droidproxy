@@ -829,7 +829,7 @@ class ThinkingProxy {
         }
 
         switch model {
-        case "gpt-6.2-astra":
+        case "gpt-6.3-astra":
             guard AppPreferences.gpt6AstraFastMode else { return nil }
         case "gpt-6.2-sol":
             guard AppPreferences.gpt61SolFastMode else { return nil }
