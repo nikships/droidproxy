@@ -6,6 +6,17 @@
     <description>Most recent updates to DroidProxy</description>
     <language>en</language>
     <item>
+      <title>Version 1.8.244</title>
+      <sparkle:version>1229</sparkle:version>
+      <sparkle:shortVersionString>1.8.244</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <pubDate>Sat, 12 Dec 2026 03:05:03 +0000</pubDate>
+      <enclosure url="https://github.com/anand-92/droidproxy/releases/download/v1.8.244/DroidProxy-arm64.zip"
+                 type="application/octet-stream"
+                 sparkle:edSignature="IsTtMxe2yKRC6pifxw8/Q7IdeqxDS9NQyqEeCqkareT/VVdX9RNtypBTUFevXtjJq9BcGRKXAUN/oh/j6n05Cg=="
+                 length="31137692"/>
+    </item>
+    <item>
       <title>Version 1.8.243</title>
       <sparkle:version>1227</sparkle:version>
       <sparkle:shortVersionString>1.8.243</sparkle:shortVersionString>
