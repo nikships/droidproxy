@@ -76,7 +76,7 @@ CATALOG_MODELS = [
     {"id": "claude-sonnet-5-5", "name": "Sonnet 5.5", "provider": "claude"},
     {"id": "claude-sonnet-5.5", "name": "Sonnet 5.5", "provider": "claude"},
     {"id": "claude-haiku-5-5", "name": "Haiku 5.5", "provider": "claude"},
-    {"id": "gpt-6.2-astra", "name": "GPT 6.2 Astra", "provider": "codex"},
+    {"id": "gpt-6.3-astra", "name": "GPT 6.3 Astra", "provider": "codex"},
     {"id": "gpt-6.2-sol", "name": "GPT 6.2 Sol", "provider": "codex"},
     {"id": "gpt-6.1-terra", "name": "GPT 6.1 Terra", "provider": "codex"},
     {"id": "gpt-6-luna", "name": "GPT 6 Luna", "provider": "codex"},

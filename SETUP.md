@@ -179,12 +179,13 @@ Open `~/.factory/settings.json` and add the following to the `customModels` arra
 
 Use the standard Claude, Codex, and Gemini model aliases in the `model` field. Claude and Gemini entries use `http://localhost:8317` (with `provider: "anthropic"` and `provider: "google"` respectively); GPT/Codex entries use `provider: "openai"` with `http://localhost:8317/v1`. Reasoning effort is chosen per session from Droid CLI's model selector. DroidProxy preserves that selection, and CLIProxyAPI translates it to the provider-native request format.
 
-GPT 6.2 Astra (`gpt-6.2-astra`) replaces GPT 6 Astra, and GPT 6.2 Sol
-(`gpt-6.2-sol`) replaces GPT 6.1 Sol. Re-apply Factory Models to replace the
-old entries; Terra and Luna stay unchanged. Existing Fast Mode choices and
-per-model opt-outs follow the replacements. Both upgrades retain the conservative
-272,000-token Codex input cap until CLIProxyAPI publishes subscription-specific
-limits, rather than assuming the public API's larger window.
+GPT 6.3 Astra (`gpt-6.3-astra`) replaces GPT 6.2 Astra and GPT 6 Astra, and
+GPT 6.2 Sol (`gpt-6.2-sol`) replaces GPT 6.1 Sol. Re-apply Factory Models to
+replace the old entries; Terra and Luna stay unchanged. Existing Fast Mode
+choices and per-model opt-outs follow the replacements. Astra and Sol keep the
+272,000-token Codex input cap (Codex's own subscription window for Astra) rather
+than the public API's 1.05M window. Codex's `ultra` and `persistent` levels for
+GPT 6.3 Astra depend on Codex client features and are not offered through Droid.
 
 ## 3. Choose Reasoning Effort
 
@@ -194,7 +195,7 @@ Reasoning effort is selected per session in Droid CLI's model picker. DroidProxy
 - Opus 5.5: `low`, `medium`, `high`, `xhigh`, or `max`
 - Haiku 5.5: `low`, `medium`, `high`, `xhigh`, or `max`
 - Sonnet 4.6: `low`, `medium`, `high`, or `max`
-- GPT 6.2 Astra, GPT 6.2 Sol, GPT 6.1 Terra, GPT 6 Luna: `low`, `medium`, `high`, `xhigh`, or `max`
+- GPT 6.3 Astra, GPT 6.2 Sol, GPT 6.1 Terra, GPT 6 Luna: `low`, `medium`, `high`, `xhigh`, or `max`
 - Gemini 3 Flash: `minimal`, `low`, `medium`, or `high`
 
 ## 4. Enable Thinking Output

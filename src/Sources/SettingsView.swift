@@ -706,9 +706,9 @@ struct SettingsView: View {
                             }
                             if codexFastModeExpanded {
                                 codexFastModeToggleRow(
-                                    "GPT 6.2 Astra",
+                                    "GPT 6.3 Astra",
                                     isOn: $gpt6AstraFastMode,
-                                    helpText: "Injects service_tier=priority for GPT 6.2 Astra Responses API requests (Codex fast mode)"
+                                    helpText: "Injects service_tier=priority for GPT 6.3 Astra Responses API requests (Codex fast mode)"
                                 )
                                 codexFastModeToggleRow(
                                     "GPT 6.2 Sol",

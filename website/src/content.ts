@@ -87,8 +87,8 @@ export const models: ModelRow[] = [
   },
   {
     icon: '/assets/icon-codex.png',
-    name: 'GPT 6.2 Astra',
-    id: 'gpt-6.2-astra',
+    name: 'GPT 6.3 Astra',
+    id: 'gpt-6.3-astra',
     levels: ['low', 'medium', 'high', 'xhigh', 'max'],
     max: '128,000',
     context: '272k',

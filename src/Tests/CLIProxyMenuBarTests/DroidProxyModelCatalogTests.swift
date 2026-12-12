@@ -41,7 +41,7 @@ final class DroidProxyModelCatalogTests: XCTestCase {
             "custom:droidproxy:opus-5-5": "claude-opus-5-5",
             "custom:droidproxy:sonnet-5-5": "claude-sonnet-5-5",
             "custom:droidproxy:haiku-5-5": "claude-haiku-5-5",
-            "custom:droidproxy:gpt-6.2-astra": "gpt-6.2-astra",
+            "custom:droidproxy:gpt-6.3-astra": "gpt-6.2-astra",
             "custom:droidproxy:gpt-6.2-sol": "gpt-6.2-sol",
             "custom:droidproxy:gpt-6.1-terra": "gpt-6.1-terra",
             "custom:droidproxy:gpt-6-luna": "gpt-6-luna",
@@ -275,21 +275,23 @@ final class DroidProxyModelCatalogTests: XCTestCase {
         let ids = Set(DroidProxyModelCatalog.settingsModels { $0 == "codex" }
             .compactMap { $0["id"] as? String })
         XCTAssertEqual(ids, [
-            "custom:droidproxy:gpt-6.2-astra",
+            "custom:droidproxy:gpt-6.3-astra",
             "custom:droidproxy:gpt-6.2-sol",
             "custom:droidproxy:gpt-6.1-terra",
             "custom:droidproxy:gpt-6-luna"
         ])
     }
 
-    func testGpt62AstraReplacesGpt6AstraWithNativeModelMetadata() throws {
+    func testGpt63AstraReplacesOlderAstraWithNativeModelMetadata() throws {
         XCTAssertNil(settingsEntry(id: "custom:droidproxy:gpt-6-astra"))
-        let astra = try XCTUnwrap(settingsEntry(id: "custom:droidproxy:gpt-6.2-astra"))
+        XCTAssertNil(settingsEntry(id: "custom:droidproxy:gpt-6.2-astra"))
+        let astra = try XCTUnwrap(settingsEntry(id: "custom:droidproxy:gpt-6.3-astra"))
 
-        XCTAssertEqual(astra["model"] as? String, "gpt-6.2-astra")
+        XCTAssertEqual(astra["model"] as? String, "gpt-6.3-astra")
+        XCTAssertEqual(astra["baseModelId"] as? String, "gpt-6.2-astra")
         XCTAssertEqual(astra["provider"] as? String, "openai")
         XCTAssertEqual(astra["baseUrl"] as? String, "http://localhost:8317/v1")
-        XCTAssertEqual(astra["displayName"] as? String, "DroidProxy: GPT 6.2 Astra")
+        XCTAssertEqual(astra["displayName"] as? String, "DroidProxy: GPT 6.3 Astra")
         XCTAssertEqual(astra["maxOutputTokens"] as? Int, 128000)
         XCTAssertEqual(astra["maxContextLimit"] as? Int, 272_000)
         XCTAssertEqual(astra["enableThinking"] as? Bool, true)
@@ -303,7 +305,7 @@ final class DroidProxyModelCatalogTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("settings.json")
-        let oldModels = ["gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna"].map {
+        let oldModels = ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna"].map {
             ["id": "custom:droidproxy:\($0)", "model": $0]
         }
         let otherModel = ["id": "custom:user-model", "model": "user-model", "apiKey": "synthetic-key"]
@@ -324,7 +326,7 @@ final class DroidProxyModelCatalogTests: XCTestCase {
         XCTAssertEqual(models.first as? [String: String], otherModel)
         XCTAssertEqual(updated["unrelated"] as? String, "preserved")
         XCTAssertEqual(models.dropFirst().compactMap { $0["model"] as? String },
-                       ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"])
+                       ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"])
         XCTAssertTrue(FactoryModels.status(settingsAt: url, expected: expected, catalogIDs: catalogIDs).isApplied)
     }
 

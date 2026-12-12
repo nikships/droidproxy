@@ -76,7 +76,7 @@ final class RequestJournalRelayTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("journal").path))
     }
 
-    func testGpt62FastModeUsesExistingOptInsAndPreservesReasoningAndBytes() throws {
+    func testAstraAndSolFastModeUseExistingOptInsAndPreserveReasoningAndBytes() throws {
         let defaults = UserDefaults.standard
         let keys = [AppPreferences.gpt6AstraFastModeKey, AppPreferences.gpt61SolFastModeKey]
         let saved = keys.map { defaults.object(forKey: $0) }
@@ -94,7 +94,9 @@ final class RequestJournalRelayTests: XCTestCase {
             ("/v1/responses", true, "default", false),
             ("/v1/responses", true, "ultrafast", false)
         ]
-        for (model, key) in zip(["gpt-6.2-astra", "gpt-6.2-sol"], keys) {
+        let astraKey = AppPreferences.gpt6AstraFastModeKey
+        let solKey = AppPreferences.gpt61SolFastModeKey
+        for (model, key) in [("gpt-6.2-astra", astraKey), ("gpt-6.3-astra", astraKey), ("gpt-6.2-sol", solKey)] {
             for test in cases {
                 // Turn the other model's setting on to prove these remain independent.
                 defaults.set(test.enabled, forKey: key)

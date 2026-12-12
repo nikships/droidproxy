@@ -16,7 +16,7 @@ const faqs = [
   },
   {
     q: 'What happened to older model names?',
-    a: 'The catalog ships current flagships: Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5, GPT 6.2 Astra, 6.2 Sol, 6.1 Terra, and 6 Luna, Antigravity Gemini 3.8 Flash, and Grok 4.7. Re-applying Factory models prunes sunset ids from ~/.factory/settings.json.',
+    a: 'The catalog ships current flagships: Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5, GPT 6.3 Astra, 6.2 Sol, 6.1 Terra, and 6 Luna, Antigravity Gemini 3.8 Flash, and Grok 4.7. Re-applying Factory models prunes sunset ids from ~/.factory/settings.json.',
   },
   {
     q: 'Is traffic leaving my machine encrypted?',
