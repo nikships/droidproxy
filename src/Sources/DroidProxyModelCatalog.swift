@@ -297,9 +297,7 @@ enum DroidProxyModelCatalog {
                 kind: .codex,
                 levels: gpt6Levels,
                 defaultLevelValue: "xhigh",
-                // Factory has no built-in gpt-6.3-astra yet; 6.2 Astra carries the
-                // same effort levels and the closest prompts and tools.
-                factoryBaseModelID: "gpt-6.2-astra"
+                factoryBaseModelID: "gpt-6.3-astra"
             ),
             DroidProxyModelDefinition(
                 baseModel: "gpt-6.2-sol",

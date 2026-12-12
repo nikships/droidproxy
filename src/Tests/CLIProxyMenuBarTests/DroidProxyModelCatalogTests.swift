@@ -41,7 +41,7 @@ final class DroidProxyModelCatalogTests: XCTestCase {
             "custom:droidproxy:opus-5-5": "claude-opus-5-5",
             "custom:droidproxy:sonnet-5-5": "claude-sonnet-5-5",
             "custom:droidproxy:haiku-5-5": "claude-haiku-5-5",
-            "custom:droidproxy:gpt-6.3-astra": "gpt-6.2-astra",
+            "custom:droidproxy:gpt-6.3-astra": "gpt-6.3-astra",
             "custom:droidproxy:gpt-6.2-sol": "gpt-6.2-sol",
             "custom:droidproxy:gpt-6.1-terra": "gpt-6.1-terra",
             "custom:droidproxy:gpt-6-luna": "gpt-6-luna",
@@ -288,7 +288,7 @@ final class DroidProxyModelCatalogTests: XCTestCase {
         let astra = try XCTUnwrap(settingsEntry(id: "custom:droidproxy:gpt-6.3-astra"))
 
         XCTAssertEqual(astra["model"] as? String, "gpt-6.3-astra")
-        XCTAssertEqual(astra["baseModelId"] as? String, "gpt-6.2-astra")
+        XCTAssertEqual(astra["baseModelId"] as? String, "gpt-6.3-astra")
         XCTAssertEqual(astra["provider"] as? String, "openai")
         XCTAssertEqual(astra["baseUrl"] as? String, "http://localhost:8317/v1")
         XCTAssertEqual(astra["displayName"] as? String, "DroidProxy: GPT 6.3 Astra")
