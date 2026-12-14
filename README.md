@@ -19,7 +19,9 @@ Grab the latest release from [Releases](https://github.com/anand-92/droidproxy/r
 
 - **DroidProxy-arm64.zip** -- Apple Silicon
 
-Each release also ships a `DroidProxy-arm64.zip.sha256` checksum. Unzip and drag `DroidProxy.app` into your Applications folder. All releases are code-signed and notarized by Apple, and existing installs auto-update via Sparkle.
+Each release also ships a `DroidProxy-arm64.zip.sha256` checksum. Unzip and drag `DroidProxy.app` into your Applications folder. All releases are code-signed and notarized by Apple.
+
+Existing installs update via Sparkle. For the previous three releases, Sparkle can download a small signed patch instead of the full ZIP. If no patch matches or a patch can't be applied, Sparkle uses the full ZIP. You don't need to download `.delta` files yourself.
 
 ## Features
 
