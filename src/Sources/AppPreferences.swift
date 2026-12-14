@@ -4,6 +4,7 @@ enum AppPreferences {
     // Keep the stored Astra/Sol keys stable across catalog upgrades so each
     // model's existing opt-in follows its replacement.
     static let gpt6AstraFastModeKey = "gpt6AstraFastMode"
+    static let gpt63AstraPersistentEffortKey = "gpt63AstraPersistentEffort"
     static let gpt61SolFastModeKey = "gpt61SolFastMode"
     static let gpt61TerraFastModeKey = "gpt61TerraFastMode"
     static let gpt6LunaFastModeKey = "gpt6LunaFastMode"
@@ -18,6 +19,7 @@ enum AppPreferences {
     static let requestJournalKey = "requestJournal"
 
     static let defaultGpt6AstraFastMode = false
+    static let defaultGpt63AstraPersistentEffort = false
     static let defaultGpt61SolFastMode = false
     static let defaultGpt61TerraFastMode = false
     static let defaultGpt6LunaFastMode = false
@@ -34,6 +36,10 @@ enum AppPreferences {
 
     static var gpt6AstraFastMode: Bool {
         UserDefaults.standard.bool(forKey: gpt6AstraFastModeKey)
+    }
+
+    static var gpt63AstraPersistentEffort: Bool {
+        UserDefaults.standard.bool(forKey: gpt63AstraPersistentEffortKey)
     }
 
     static var gpt61SolFastMode: Bool {
