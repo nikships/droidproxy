@@ -370,6 +370,7 @@ struct SettingsView: View {
     @StateObject private var oauthUsageTracker = OAuthUsageTracker()
     @State private var launchAtLogin = false
     @AppStorage(AppPreferences.gpt6AstraFastModeKey) private var gpt6AstraFastMode = AppPreferences.defaultGpt6AstraFastMode
+    @AppStorage(AppPreferences.gpt63AstraPersistentEffortKey) private var gpt63AstraPersistentEffort = AppPreferences.defaultGpt63AstraPersistentEffort
     @AppStorage(AppPreferences.gpt61SolFastModeKey) private var gpt61SolFastMode = AppPreferences.defaultGpt61SolFastMode
     @AppStorage(AppPreferences.gpt61TerraFastModeKey) private var gpt61TerraFastMode = AppPreferences.defaultGpt61TerraFastMode
     @AppStorage(AppPreferences.gpt6LunaFastModeKey) private var gpt6LunaFastMode = AppPreferences.defaultGpt6LunaFastMode
@@ -396,7 +397,7 @@ struct SettingsView: View {
     @State private var factoryCTAPulse = false
     @State private var factoryJustApplied = false
     @State private var copiedToast = TransientConfirmation<String>()
-    @State private var codexFastModeExpanded = true
+    @State private var codexOptionsExpanded = true
     @State private var factoryModelsExpanded = false
     @State private var copilotModelsExpanded = true
     @State private var copilotModelSlots: [String]
@@ -690,10 +691,10 @@ struct SettingsView: View {
 
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 4) {
-                                Text("Fast Mode")
+                                Text("Model options")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
-                                Image(systemName: codexFastModeExpanded ? "chevron.down" : "chevron.right")
+                                Image(systemName: codexOptionsExpanded ? "chevron.down" : "chevron.right")
                                     .font(.caption2)
                                     .foregroundColor(.secondary)
                                 Spacer()
@@ -701,26 +702,27 @@ struct SettingsView: View {
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 withAnimation(.easeInOut(duration: 0.2)) {
-                                    codexFastModeExpanded.toggle()
+                                    codexOptionsExpanded.toggle()
                                 }
                             }
-                            if codexFastModeExpanded {
-                                codexFastModeToggleRow(
+                            if codexOptionsExpanded {
+                                codexModelRow(
                                     "GPT 6.3 Astra",
                                     isOn: $gpt6AstraFastMode,
+                                    persistentEffort: $gpt63AstraPersistentEffort,
                                     helpText: "Injects service_tier=priority for GPT 6.3 Astra Responses API requests (Codex fast mode)"
                                 )
-                                codexFastModeToggleRow(
+                                codexModelRow(
                                     "GPT 6.2 Sol",
                                     isOn: $gpt61SolFastMode,
                                     helpText: "Injects service_tier=priority for GPT 6.2 Sol Responses API requests (Codex fast mode)"
                                 )
-                                codexFastModeToggleRow(
+                                codexModelRow(
                                     "GPT 6.1 Terra",
                                     isOn: $gpt61TerraFastMode,
                                     helpText: "Injects service_tier=priority for GPT 6.1 Terra Responses API requests (Codex fast mode)"
                                 )
-                                codexFastModeToggleRow(
+                                codexModelRow(
                                     "GPT 6 Luna",
                                     isOn: $gpt6LunaFastMode,
                                     helpText: "Injects service_tier=priority for GPT 6 Luna Responses API requests (Codex fast mode)"
@@ -1635,12 +1637,18 @@ struct SettingsView: View {
     }
 
     @ViewBuilder
-    private func codexFastModeToggleRow(_ title: String, isOn: Binding<Bool>, helpText: String) -> some View {
+    private func codexModelRow(_ title: String, isOn: Binding<Bool>, persistentEffort: Binding<Bool>? = nil, helpText: String) -> some View {
         HStack {
             Text(title)
                 .font(.caption)
                 .foregroundColor(.secondary)
             Spacer()
+            if let persistentEffort {
+                Toggle("Persistent effort", isOn: persistentEffort)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+                    .help("Overrides Droid’s effort for GPT 6.3 Astra and adds a rolling 24-hour task deadline with time reminders. May increase token usage.")
+            }
             Toggle("Fast mode", isOn: isOn)
                 .toggleStyle(.checkbox)
                 .font(.caption)
