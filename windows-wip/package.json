@@ -20,6 +20,11 @@
     "electron": "^39.8.5",
     "electron-builder": "^26.0.12"
   },
+  "overrides": {
+    "@electron/asar": "^4.3.4",
+    "glob": "^14.0.6",
+    "minimatch": "^11.0.10"
+  },
   "build": {
     "appId": "io.automaze.droidproxy.windows",
     "productName": "DroidProxy Windows",
