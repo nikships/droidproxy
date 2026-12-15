@@ -31,6 +31,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          # A queued push can predate the previous release's appcast commit and tag.
+          ref: ${{ github.event_name == 'push' && 'refs/heads/main' || github.ref }}
           fetch-depth: 0
 
       - name: Show toolchain
