@@ -3,9 +3,8 @@ import Network
 
 /**
  A lightweight HTTP proxy that forwards requests to the
- local CLIProxyAPI backend. Droid CLI controls per-session reasoning effort via Factory
- custom-model metadata, so this proxy no longer injects reasoning or thinking fields
- into request bodies. It still:
+ local CLIProxyAPI backend. Preserves the client's reasoning effort unless the
+ GPT 6.3 Astra Persistent effort override is enabled.
 
  - Rewrites the Anthropic-Beta header to drop `redact-thinking-2026-02-12` when a Claude
    request enables thinking, so Claude emits visible thinking blocks. Always strips
@@ -27,6 +26,7 @@ class ThinkingProxy {
     private let targetPort: UInt16
     private let targetHost = "127.0.0.1"
     private let journal: () -> RequestJournal?
+    private let astraClock = AstraPersistentClock()
     private(set) var isRunning = false
     /// Serves `/droidproxy/control/`; nil until the app has written this launch's token.
     var control: ControlEndpoint?
@@ -373,6 +373,12 @@ class ThinkingProxy {
                 modifiedBody = result
                 requestFields = inspectRequestJSONFields(in: modifiedBody)
                 ThinkingProxy.fileLog("MISTRAL ROLES: rewrote developer role to system before Mistral upstream")
+            }
+            if requestFields?.model == "gpt-6.3-astra", isResponsesAPIPath(rewrittenPath),
+               AppPreferences.gpt63AstraPersistentEffort,
+               let result = applyPersistentEffort(to: modifiedBody, headers: headers) {
+                modifiedBody = result
+                requestFields = inspectRequestJSONFields(in: modifiedBody)
             }
             if let result = processOpenAIFastMode(jsonString: modifiedBody, path: rewrittenPath, fields: requestFields) {
                 modifiedBody = result
@@ -815,14 +821,68 @@ class ThinkingProxy {
         return nil
     }
 
-    private static let fastTierEligibleResponsePaths: Set<String> = [
-        "/v1/responses",
-        "/api/v1/responses"
-    ]
+    func applyPersistentEffort(to json: String, headers: [(String, String)], now: Date = Date()) -> String? {
+        // Codex serializes Persistent as "disabled" (no fixed effort), not "persistent".
+        // https://github.com/openai/codex/blob/547196451d6f22f1cca932183b7d549ab3008a1c/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L36-L37
+        let effort = #""effort":"disabled""#
+        guard let fields = findTopLevelFieldLocations(in: json, keys: ["model", "reasoning", "input", "prompt_cache_key"]),
+              let model = fields["model"] else { return nil }
+        var edits: [(Range<String.Index>, String)] = []
+        if let reasoning = fields["reasoning"]?.valueRange {
+            if json[reasoning] == "null" {
+                edits.append((reasoning, "{\(effort)}"))
+            } else {
+                guard let options = findObjectFieldLocations(in: json, keys: ["effort", "experimental"], objectRange: reasoning) else { return nil }
+                if let experimental = options["experimental"],
+                   findObjectFieldLocation(in: json, key: "persistent", objectRange: experimental.valueRange) != nil {
+                    return nil
+                }
+                if let existing = options["effort"] {
+                    edits.append((existing.valueRange, #""disabled""#))
+                } else {
+                    let start = json.index(after: reasoning.lowerBound)
+                    guard let first = firstNonWhitespaceIndex(in: json, from: start, before: reasoning.upperBound) else { return nil }
+                    edits.append((start..<start, effort + (json[first] == "}" ? "" : ",")))
+                }
+            }
+        } else {
+            let end = model.pairRange.upperBound
+            edits.append((end..<end, #","reasoning":{\#(effort)}"#))
+        }
+        if let range = fields["input"]?.valueRange {
+            let session = JournalRequest.session(headers: headers, body: nil)
+                ?? fields["prompt_cache_key"].flatMap { topLevelStringValue(in: json, location: $0) }
+            let input = json[range.lowerBound] == "\""
+                ? #"[{"role":"user","content":\#(json[range])}]"# : String(json[range])
+            if let boundaries = inputBoundaries(in: input) {
+                edits.append((range, astraClock.annotate(input, boundaries: boundaries, session: session, now: now)))
+            }
+        }
+        var result = json
+        for (range, value) in edits.sorted(by: { $0.0.lowerBound > $1.0.lowerBound }) {
+            result.replaceSubrange(range, with: value)
+        }
+        return result
+    }
+
+    private func inputBoundaries(in input: String) -> [AstraPersistentClock.Boundary]? {
+        guard input.first == "[", input.last == "]" else { return nil }
+        var cursor = input.index(after: input.startIndex)
+        let limit = input.index(before: input.endIndex)
+        var items: [AstraPersistentClock.Boundary] = []
+        while let start = firstNonWhitespaceIndex(in: input, from: cursor, before: limit) {
+            guard let end = consumeJSONValue(in: input, startingAt: start, before: limit) else { return nil }
+            let role = objectStringField(in: input, objectRange: start..<end, key: "role")?.value
+            items.append(.init(end: end, isUser: role == "user"))
+            guard let comma = firstNonWhitespaceIndex(in: input, from: end, before: limit) else { break }
+            guard input[comma] == "," else { return nil }
+            cursor = input.index(after: comma)
+        }
+        return items
+    }
 
     private func processOpenAIFastMode(jsonString: String, path: String, fields: RequestJSONFields?) -> String? {
-        let normalizedPath = path.split(separator: "?").first.map(String.init) ?? path
-        guard Self.fastTierEligibleResponsePaths.contains(normalizedPath) else { return nil }
+        guard isResponsesAPIPath(path) else { return nil }
 
         guard let fields, let model = fields.model, let modelLocation = fields.modelLocation else {
             return nil

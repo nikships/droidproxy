@@ -139,61 +139,18 @@ jobs:
           xcrun stapler validate "DroidProxy.app"
           rm "DroidProxy-notarize.zip"
 
-      - name: Create ZIP
-        run: ditto -c -k --sequesterRsrc --keepParent "DroidProxy.app" "DroidProxy-arm64.zip"
+      - name: Create ZIP and checksum
+        run: |
+          mkdir sparkle-release
+          ditto -c -k --sequesterRsrc --keepParent "DroidProxy.app" "sparkle-release/DroidProxy-arm64.zip"
+          cd sparkle-release
+          shasum -a 256 "DroidProxy-arm64.zip" | tee "DroidProxy-arm64.zip.sha256"
 
-      - name: Calculate checksum
-        run: shasum -a 256 "DroidProxy-arm64.zip" | tee "DroidProxy-arm64.zip.sha256"
-
-      - name: Sparkle sign
-        id: sparkle
+      - name: Sign Sparkle updates and build appcast
         env:
+          GH_TOKEN: ${{ github.token }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-        run: |
-          set -euo pipefail
-
-          SIGN_UPDATE=$(find src/.build -name "sign_update" -type f | grep -v old_dsa | head -n 1)
-          if [ -z "$SIGN_UPDATE" ]; then
-            echo "::error::sign_update not found"
-            find src/.build -name "sign_update" -type f
-            exit 1
-          fi
-
-          SIGNATURE=$(echo "$SPARKLE_PRIVATE_KEY" | "$SIGN_UPDATE" "DroidProxy-arm64.zip" --ed-key-file -)
-          ED_SIGNATURE=$(echo "$SIGNATURE" | grep -o 'sparkle:edSignature="[^"]*"' | sed 's/sparkle:edSignature="//;s/"$//')
-          LENGTH=$(stat -f%z "DroidProxy-arm64.zip")
-
-          echo "ed_signature=$ED_SIGNATURE" >> "$GITHUB_OUTPUT"
-          echo "length=$LENGTH" >> "$GITHUB_OUTPUT"
-
-      - name: Update appcast
-        run: |
-          set -euo pipefail
-
-          VERSION="${{ steps.version.outputs.version }}"
-          BUILD_NUMBER="${{ steps.version.outputs.build_number }}"
-          TODAY=$(date -u +"%a, %d %b %Y %H:%M:%S +0000")
-          ED_SIGNATURE="${{ steps.sparkle.outputs.ed_signature }}"
-          LENGTH="${{ steps.sparkle.outputs.length }}"
-
-          cat > /tmp/new_item.xml <<ENDOFITEM
-              <item>
-                <title>Version ${VERSION}</title>
-                <sparkle:version>${BUILD_NUMBER}</sparkle:version>
-                <sparkle:shortVersionString>${VERSION}</sparkle:shortVersionString>
-                <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-                <pubDate>${TODAY}</pubDate>
-                <enclosure url="https://github.com/anand-92/droidproxy/releases/download/v${VERSION}/DroidProxy-arm64.zip"
-                           type="application/octet-stream"
-                           sparkle:edSignature="${ED_SIGNATURE}"
-                           length="${LENGTH}"/>
-              </item>
-          ENDOFITEM
-
-          sed -i.bak '/<language>en<\/language>/r /tmp/new_item.xml' appcast.xml
-          rm -f appcast.xml.bak /tmp/new_item.xml
-
-          head -25 appcast.xml
+        run: python3 tools/sparkle_appcast.py
 
       - name: Commit appcast and tag
         run: |
@@ -217,9 +174,8 @@ jobs:
         with:
           tag_name: v${{ steps.version.outputs.version }}
           name: DroidProxy ${{ steps.version.outputs.version }}
-          files: |
-            DroidProxy-arm64.zip
-            DroidProxy-arm64.zip.sha256
+          files: sparkle-release/*
+          fail_on_unmatched_files: true
           draft: false
           prerelease: false
           generate_release_notes: true

@@ -76,6 +76,78 @@ final class RequestJournalRelayTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("journal").path))
     }
 
+    private func assertForwardedBody(_ body: String, path: String, expected: String,
+                                     file: StaticString = #filePath, line: UInt = #line) throws {
+        let upstream = try LoopbackSocket()
+        defer { upstream.close() }
+        let received = expectation(description: "upstream received \(path)")
+        var forwarded = ""
+        let response = Data("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}".utf8)
+        upstream.serve { fd, data in
+            forwarded = String(decoding: data, as: UTF8.self)
+            LoopbackSocket.sendAll(response, fd: fd)
+            received.fulfill()
+        }
+        let proxy = try startProxy(targetPort: upstream.port, journal: nil)
+        defer { proxy.stop() }
+        let fd = try LoopbackSocket.connect(port: proxy.proxyPort)
+        defer { Darwin.close(fd) }
+        let request = "POST \(path) HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)"
+        LoopbackSocket.sendAll(Data(request.utf8), fd: fd)
+        XCTAssertEqual(LoopbackSocket.readToEOF(fd), response, file: file, line: line)
+        wait(for: [received], timeout: 3)
+        XCTAssertTrue(forwarded.hasPrefix("POST \(path) HTTP/1.1\r\n"), file: file, line: line)
+        XCTAssertEqual(forwarded.components(separatedBy: "\r\n\r\n").last, expected, file: file, line: line)
+        XCTAssertTrue(forwarded.contains("Content-Length: \(expected.utf8.count)\r\n"), file: file, line: line)
+    }
+
+    func testPersistentEffortOnlyOverridesAstra63Responses() throws {
+        let defaults = UserDefaults.standard
+        let key = AppPreferences.gpt63AstraPersistentEffortKey
+        let fast = AppPreferences.gpt6AstraFastModeKey
+        let saved = defaults.object(forKey: key)
+        let savedFast = defaults.object(forKey: fast)
+        defer {
+            defaults.set(saved, forKey: key)
+            defaults.set(savedFast, forKey: fast)
+        }
+        defaults.removeObject(forKey: key)
+        defaults.set(false, forKey: fast)
+        XCTAssertFalse(AppPreferences.defaultGpt63AstraPersistentEffort)
+        XCTAssertFalse(AppPreferences.gpt63AstraPersistentEffort)
+        let path = "/v1/responses"
+        let model = #""model":"gpt-6.3-astra""#
+        let input = #""input":[{"type":"reasoning","encrypted_content":"é"},{"role":"user","content":"help"}],"tools":[{"parameters":{"effort":"high"}}]"#
+        let body = #"{"reasoning":{"summary":"auto", "effort" : "high"},\#(model),\#(input)}"#
+        try assertForwardedBody(body, path: path, expected: body)
+
+        defaults.set(true, forKey: key)
+        let simple = #"{\#(model),"reasoning":{"summary":"auto", "effort" : "high"}}"#
+        let expected = #"{\#(model),"reasoning":{"summary":"auto", "effort" : "disabled"}}"#
+        try assertForwardedBody(simple, path: path, expected: expected)
+        try assertForwardedBody(expected, path: path, expected: expected)
+        try assertForwardedBody(body, path: "/v1/chat/completions", expected: body)
+        try assertForwardedBody(body, path: "/v1/responses/compact", expected: body)
+        for other in ["gpt-6.2-astra", "gpt-6.2-sol"] {
+            let unchanged = body.replacingOccurrences(of: "gpt-6.3-astra", with: other)
+            try assertForwardedBody(unchanged, path: path, expected: unchanged)
+        }
+        let native = #"{\#(model),"reasoning":{"experimental":{"persistent":{"deadline":"24h"}}}}"#
+        try assertForwardedBody(native, path: path, expected: native)
+        for suffix in ["", #","reasoning":null"#, #","reasoning":{}"#] {
+            try assertForwardedBody(#"{\#(model)\#(suffix)}"#, path: path,
+                                    expected: #"{\#(model),"reasoning":{"effort":"disabled"}}"#)
+        }
+        defaults.set(true, forKey: fast)
+        try assertForwardedBody(simple, path: "/api/v1/responses?stream=true",
+                                expected: #"{\#(model),"service_tier":"priority","reasoning":{"summary":"auto", "effort" : "disabled"}}"#)
+        try assertForwardedBody(#"{\#(model),"reasoning":{"summary":"auto"},"service_tier":"default"}"#, path: path,
+                                expected: #"{\#(model),"reasoning":{"effort":"disabled","summary":"auto"},"service_tier":"default"}"#)
+        defaults.set(false, forKey: key)
+        defaults.set(false, forKey: fast)
+        try assertForwardedBody(body, path: path, expected: body)
+    }
+
     func testAstraAndSolFastModeUseExistingOptInsAndPreserveReasoningAndBytes() throws {
         let defaults = UserDefaults.standard
         let keys = [AppPreferences.gpt6AstraFastModeKey, AppPreferences.gpt61SolFastModeKey]
@@ -101,33 +173,13 @@ final class RequestJournalRelayTests: XCTestCase {
                 // Turn the other model's setting on to prove these remain independent.
                 defaults.set(test.enabled, forKey: key)
                 for otherKey in keys where otherKey != key { defaults.set(true, forKey: otherKey) }
-                let upstream = try LoopbackSocket()
-                defer { upstream.close() }
-                let received = expectation(description: "\(model) \(test.path) \(test.enabled)")
-                var forwarded = ""
-                let response = Data("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}".utf8)
-                upstream.serve { fd, data in
-                    forwarded = String(decoding: data, as: UTF8.self)
-                    LoopbackSocket.sendAll(response, fd: fd)
-                    received.fulfill()
-                }
-                let proxy = try startProxy(targetPort: upstream.port, journal: nil)
-                defer { proxy.stop() }
-                let fd = try LoopbackSocket.connect(port: proxy.proxyPort)
-                defer { Darwin.close(fd) }
                 let modelPair = #""model":"\#(model)""#
                 let tier = test.tier.map { #","service_tier":"\#($0)""# } ?? ""
                 let body = #"{"instructions":"synthetic fixture",\#(modelPair),"reasoning":{"effort":"max"},"input":[{"type":"reasoning","encrypted_content":"synthetic-state"},{"role":"user","content":"fixture"}]\#(tier)}"#
-                let request = "POST \(test.path) HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)"
-                LoopbackSocket.sendAll(Data(request.utf8), fd: fd)
-                XCTAssertEqual(LoopbackSocket.readToEOF(fd), response)
-                wait(for: [received], timeout: 3)
                 let expected = test.inject
                     ? body.replacingOccurrences(of: modelPair, with: modelPair + #","service_tier":"priority""#)
                     : body
-                XCTAssertTrue(forwarded.hasPrefix("POST \(test.path) HTTP/1.1\r\n"))
-                XCTAssertEqual(forwarded.components(separatedBy: "\r\n\r\n").last, expected)
-                XCTAssertTrue(forwarded.contains("Content-Length: \(expected.utf8.count)\r\n"))
+                try assertForwardedBody(body, path: test.path, expected: expected)
             }
         }
     }
