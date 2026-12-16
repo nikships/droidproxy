@@ -1,3 +1,5 @@
+/.worktree-cache/
+
 # Swift Build
 src/.build/
 *.swiftmodule

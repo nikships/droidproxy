@@ -1,0 +1,6 @@
+{
+  "worktree": {
+    "setup": "node tools/setup-worktree.mjs",
+    "copy": []
+  }
+}

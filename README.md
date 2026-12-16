@@ -66,6 +66,8 @@ Then in Droid, ask to generate an image (or invoke the skill). Both skills post 
 
 ## Build from source
 
+For new Droid Office worktrees, [`.droid-office.json`](.droid-office.json) runs `node tools/setup-worktree.mjs` to install both npm projects, resolve Swift packages on macOS or restore the .NET solution on Windows, and copies no local files.
+
 The Swift package lives in `src/`, so run `swift` commands from there.
 
 ```bash
