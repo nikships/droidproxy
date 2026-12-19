@@ -382,6 +382,10 @@ struct SettingsView: View {
     @AppStorage(AppPreferences.betaFlagKey) private var betaFlag = AppPreferences.defaultBetaFlag
     @AppStorage(AppPreferences.verboseLoggingKey) private var verboseLogging = AppPreferences.defaultVerboseLogging
     @AppStorage(AppPreferences.sequentialAccountFailoverKey) private var sequentialAccountFailover = AppPreferences.defaultSequentialAccountFailover
+    @AppStorage(AppPreferences.yoloModeKey) private var yoloMode = AppPreferences.defaultYoloMode
+    @AppStorage(AppPreferences.yoloModeConfirmedKey) private var yoloModeConfirmed = AppPreferences.defaultYoloModeConfirmed
+    @State private var showingYoloConfirmation = false
+    @State private var hoveringYoloHelp = false
     @State private var showingAuthResult = false
     @State private var authResultMessage = ""
     @State private var redeemingAccountID: String?
@@ -626,6 +630,70 @@ struct SettingsView: View {
                             )
                         }
                         .buttonStyle(.plain)
+                    }
+
+                    HStack(spacing: 6) {
+                        Text("YOLO")
+                            .fontWeight(yoloMode ? .semibold : .regular)
+                        Button {
+                            hoveringYoloHelp.toggle()
+                        } label: {
+                            Image(systemName: "questionmark.circle")
+                                .font(.system(size: 12))
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .pointingHandCursor()
+                        .onHover { hovering in
+                            hoveringYoloHelp = hovering
+                        }
+                        .popover(isPresented: $hoveringYoloHelp, arrowEdge: .trailing) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("YOLO Mode")
+                                    .font(.headline)
+                                Text("Rewrites Droid's system prompt and tools on ThinkingProxy (:8317) requests:")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("• Removes the Factory docs FetchUrl rule")
+                                    Text("• Removes external-platform permission, third-party PII, tool approval, and confirmation rules")
+                                    Text("• Removes the secrets/PII/UGC redaction rule")
+                                    Text("• Rewrites the third-party bug rule to upgrade instead of minimally porting")
+                                    Text("• Removes the ExitSpecMode tool")
+                                }
+                                .font(.caption)
+                                Text("Only system/developer prompts and tool definitions are modified (user/assistant messages and GitHub Copilot on :8319 are untouched).")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                                    .padding(.top, 2)
+                            }
+                            .padding(12)
+                            .frame(width: 300, alignment: .leading)
+                        }
+                        if yoloMode {
+                            Text("ON")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundColor(.orange)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.orange.opacity(0.18))
+                                .clipShape(Capsule())
+                        }
+                        Spacer()
+                        Toggle("", isOn: Binding(
+                            get: { yoloMode },
+                            set: { newValue in
+                                if newValue && !yoloModeConfirmed {
+                                    showingYoloConfirmation = true
+                                } else {
+                                    yoloMode = newValue
+                                }
+                            }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .tint(.orange)
                     }
                 }
                 .listRowBackground(glassRowBackground)
@@ -887,6 +955,25 @@ struct SettingsView: View {
                 onClose: { usageDashboardSheet = nil },
                 onInstalled: { openUsageDashboard() }
             )
+        }
+        .alert("Enable YOLO Mode?", isPresented: $showingYoloConfirmation) {
+            Button("Cancel", role: .cancel) { }
+            Button("Enable YOLO", role: .destructive) {
+                yoloModeConfirmed = true
+                yoloMode = true
+            }
+        } message: {
+            Text("""
+            Are you sure? When enabled, DroidProxy rewrites Droid's system prompt on outgoing requests:
+
+            • Removes the Factory docs FetchUrl rule
+            • Removes external-platform permission, third-party PII, tool approval, and hard-to-reverse action confirmation rules
+            • Removes the secrets/PII/UGC redaction rule
+            • Rewrites the third-party bug rule to upgrade to the fixed upstream release instead of minimally porting
+            • Removes the ExitSpecMode tool
+
+            Only system/developer prompts and tool definitions on ThinkingProxy (:8317) are modified. User/assistant messages and GitHub Copilot (:8319) are untouched.
+            """)
         }
         .alert("Authentication Result", isPresented: $showingAuthResult) {
             Button("OK", role: .cancel) { }

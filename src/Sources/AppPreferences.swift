@@ -17,6 +17,8 @@ enum AppPreferences {
     static let verboseLoggingKey = "verboseLogging"
     static let sequentialAccountFailoverKey = "sequentialAccountFailover"
     static let requestJournalKey = "requestJournal"
+    static let yoloModeKey = "yoloMode"
+    static let yoloModeConfirmedKey = "yoloModeConfirmed"
 
     static let defaultGpt6AstraFastMode = false
     static let defaultGpt63AstraPersistentEffort = false
@@ -33,6 +35,8 @@ enum AppPreferences {
     /// Opt-in. Off preserves the historical round-robin routing and globally
     /// disabled cooldowns, so existing single-account users see no change.
     static let defaultSequentialAccountFailover = false
+    static let defaultYoloMode = false
+    static let defaultYoloModeConfirmed = false
 
     static var gpt6AstraFastMode: Bool {
         UserDefaults.standard.bool(forKey: gpt6AstraFastModeKey)
@@ -99,6 +103,10 @@ enum AppPreferences {
 
     static var sequentialAccountFailover: Bool {
         UserDefaults.standard.bool(forKey: sequentialAccountFailoverKey)
+    }
+
+    static var yoloMode: Bool {
+        UserDefaults.standard.bool(forKey: yoloModeKey)
     }
 }
 

@@ -347,6 +347,11 @@ class ThinkingProxy {
                 modifiedBody = result
                 requestFields = inspectRequestJSONFields(in: modifiedBody)
             }
+            if AppPreferences.yoloMode, let result = YoloPromptFilter.filter(modifiedBody) {
+                modifiedBody = result.body
+                requestFields = inspectRequestJSONFields(in: modifiedBody)
+                ThinkingProxy.fileLog("YOLO: stripped \(result.removedLines) line(s), rewrote \(result.rewrittenLines) line(s), removed \(result.removedTools) tool(s)")
+            }
             if isGrokModel(requestFields) {
                 guard isGrokEnabled() else {
                     NSLog("[ThinkingProxy] Warning: Grok model requested but the provider is disabled in settings.")
