@@ -144,7 +144,7 @@ final class YoloPromptFilterTests: XCTestCase {
         """)
     }
 
-    func testRemovesExitSpecModeAndStripsNestedTaskFromScript() throws {
+    func testRemovesExitSpecModeAndKeepsNestedTaskInScript() throws {
         let scriptDesc = """
         Run JavaScript that calls tools.
 
@@ -154,9 +154,7 @@ final class YoloPromptFilterTests: XCTestCase {
           // Activate one skill.
           Skill(input: { skill: string; }): Promise<string>;
           // Launch a subagent for a bounded multi-step task.
-          // - resume: Task ID
           Task(input: { subagent_type: string; prompt: string; }): Promise<string>;
-          Task<S extends z.AnyZodObject>(input: { subagent_type: string; } & { output: S }): Promise<z.infer<S>>;
           // Draft and maintain a structured todo list.
           TodoWrite(input: { todos: string; }): Promise<string>;
         };
@@ -173,7 +171,7 @@ final class YoloPromptFilterTests: XCTestCase {
         let result = try XCTUnwrap(YoloPromptFilter.filter(body))
         XCTAssertEqual(result.removedLines, 0)
         XCTAssertEqual(result.rewrittenLines, 0)
-        XCTAssertEqual(result.removedTools, 2)
+        XCTAssertEqual(result.removedTools, 1)
 
         let parsed = try XCTUnwrap(
             JSONSerialization.jsonObject(with: Data(result.body.utf8)) as? [String: Any]
@@ -182,27 +180,24 @@ final class YoloPromptFilterTests: XCTestCase {
         XCTAssertEqual(tools.map { $0["name"] as? String }, ["AskUser", "Script"])
 
         let updatedDesc = try XCTUnwrap(tools[1]["description"] as? String)
-        XCTAssertFalse(updatedDesc.contains("Launch a subagent"))
-        XCTAssertFalse(updatedDesc.contains("Task("))
-        XCTAssertFalse(updatedDesc.contains("Task<S"))
+        XCTAssertTrue(updatedDesc.contains("Task(input:"))
         XCTAssertTrue(updatedDesc.contains("Skill(input:"))
         XCTAssertTrue(updatedDesc.contains("TodoWrite(input:"))
     }
 
-    func testRemovesExitSpecModeAndTopLevelTaskInChatCompletionsFormat() throws {
+    func testRemovesExitSpecModeAndKeepsTaskInChatCompletionsFormat() throws {
         let body = """
         {"model":"grok-4.7","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"ExitSpecMode","description":"spec"}},{"type":"function","function":{"name":"Task","description":"subagent"}},{"type":"function","function":{"name":"Read","description":"read"}}]}
         """
 
         let result = try XCTUnwrap(YoloPromptFilter.filter(body))
-        XCTAssertEqual(result.removedTools, 2)
+        XCTAssertEqual(result.removedTools, 1)
 
         let parsed = try XCTUnwrap(
             JSONSerialization.jsonObject(with: Data(result.body.utf8)) as? [String: Any]
         )
         let tools = try XCTUnwrap(parsed["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.count, 1)
-        let fn = try XCTUnwrap(tools[0]["function"] as? [String: Any])
-        XCTAssertEqual(fn["name"] as? String, "Read")
+        let names = tools.compactMap { ($0["function"] as? [String: Any])?["name"] as? String }
+        XCTAssertEqual(names, ["Task", "Read"])
     }
 }

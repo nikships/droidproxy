@@ -7,8 +7,8 @@ import Foundation
 /// - Strips the `## Implementation` secrets/PII/UGC redaction bullet.
 /// - Rewrites the `## Implementation` third-party bug bullet to prefer upgrading
 ///   to the fixed upstream release instead of minimally porting.
-/// - Removes `ExitSpecMode` and `Task` from top-level `tools` and strips `Task`
-///   (and `ExitSpecMode`, if present) from `Script`'s nested `declare const tools`.
+/// - Removes `ExitSpecMode` from top-level `tools` (and from `Script`'s nested
+///   `declare const tools`, if present).
 ///
 /// Edits only the affected JSON tokens/slices in place over UTF-8 bytes so
 /// top-level and nested key order stays intact (required for Anthropic prompt
@@ -37,7 +37,6 @@ enum YoloPromptFilter {
 
     static let removedToolNames: Set<String> = [
         "ExitSpecMode",
-        "Task",
     ]
 
     private static let messageArrays: Set<String> = ["messages", "input"]

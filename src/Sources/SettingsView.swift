@@ -659,7 +659,7 @@ struct SettingsView: View {
                                     Text("• Removes external-platform permission, third-party PII, tool approval, and confirmation rules")
                                     Text("• Removes the secrets/PII/UGC redaction rule")
                                     Text("• Rewrites the third-party bug rule to upgrade instead of minimally porting")
-                                    Text("• Removes ExitSpecMode and Task tools")
+                                    Text("• Removes the ExitSpecMode tool")
                                 }
                                 .font(.caption)
                                 Text("Only system/developer prompts and tool definitions are modified (user/assistant messages and GitHub Copilot on :8319 are untouched).")
@@ -970,7 +970,7 @@ struct SettingsView: View {
             • Removes external-platform permission, third-party PII, tool approval, and hard-to-reverse action confirmation rules
             • Removes the secrets/PII/UGC redaction rule
             • Rewrites the third-party bug rule to upgrade to the fixed upstream release instead of minimally porting
-            • Removes ExitSpecMode and Task tools
+            • Removes the ExitSpecMode tool
 
             Only system/developer prompts and tool definitions on ThinkingProxy (:8317) are modified. User/assistant messages and GitHub Copilot (:8319) are untouched.
             """)
