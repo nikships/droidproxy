@@ -6,6 +6,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Changed (Claude 5.6)
+- **Opus 5.6 and Sonnet 5.6 replace Opus 5.5 and Sonnet 5.5** -- Claude OAuth now registers `claude-opus-5-6` and `claude-sonnet-5-6` as `custom:droidproxy:opus-5-6` and `custom:droidproxy:sonnet-5-6`, with `low` / `medium` / `high` / `xhigh` / `max` effort (default `xhigh`) and a 128k output-token ceiling. Their Factory `baseModelId` stays `claude-opus-5-5` / `claude-sonnet-5-5` until Factory lists the 5.6 models as built-ins. Re-applying Factory models prunes the 5.5 entries, and an Opus 5.5 or Sonnet 5.5 opt-out carries over. Haiku 5.5 and the Antigravity Claude 5.5 entries are unchanged. Requires a bundled CLIProxyAPI whose model registry lists both 5.6 ids.
 ### Changed (GPT 6.3 Astra)
 - **GPT 6.3 Astra replaces GPT 6.2 Astra** -- Codex OAuth now registers `gpt-6.3-astra` as `custom:droidproxy:gpt-6.3-astra` with `low` / `medium` / `high` / `xhigh` / `max` effort (default `xhigh`), a 272k context window matching Codex's subscription window, and a 128k output-token ceiling. Its Factory `baseModelId` is `gpt-6.2-astra` until Factory lists 6.3 Astra as a built-in model. Re-applying Factory models prunes `custom:droidproxy:gpt-6.2-astra`. The existing Astra Fast Mode toggle (`service_tier=priority`) and any Astra opt-out carry over. GPT 6.3 Astra has no Ultrafast tier, and Codex's `ultra` and `persistent` levels need Codex client features, so Droid does not offer them. Requires a bundled CLIProxyAPI whose model registry lists `gpt-6.3-astra`.
 

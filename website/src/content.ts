@@ -56,8 +56,8 @@ export const models: ModelRow[] = [
   },
   {
     icon: '/assets/icon-claude.png',
-    name: 'Claude Opus 5.5',
-    id: 'opus-5-5',
+    name: 'Claude Opus 5.6',
+    id: 'opus-5-6',
     levels: ['low', 'medium', 'high', 'xhigh', 'max'],
     max: '128,000',
     provider: 'Anthropic',
@@ -66,8 +66,8 @@ export const models: ModelRow[] = [
   },
   {
     icon: '/assets/icon-claude.png',
-    name: 'Claude Sonnet 5.5',
-    id: 'sonnet-5-5',
+    name: 'Claude Sonnet 5.6',
+    id: 'sonnet-5-6',
     levels: ['low', 'medium', 'high', 'xhigh', 'max'],
     max: '128,000',
     provider: 'Anthropic',
