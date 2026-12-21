@@ -243,9 +243,9 @@ enum DroidProxyModelCatalog {
                 factoryBaseModelID: "claude-fable-5.2"
             ),
             DroidProxyModelDefinition(
-                baseModel: "claude-opus-5-5",
-                idSlug: "opus-5-5",
-                displayName: "Opus 5.5",
+                baseModel: "claude-opus-5-6",
+                idSlug: "opus-5-6",
+                displayName: "Opus 5.6",
                 maxOutputTokens: 128000,
                 provider: "anthropic",
                 providerKey: "claude",
@@ -253,12 +253,13 @@ enum DroidProxyModelCatalog {
                 kind: .claudeAdaptive,
                 levels: claudeAdvancedLevels,
                 defaultLevelValue: "xhigh",
+                // Factory does not list built-in 5.6 models yet.
                 factoryBaseModelID: "claude-opus-5-5"
             ),
             DroidProxyModelDefinition(
-                baseModel: "claude-sonnet-5-5",
-                idSlug: "sonnet-5-5",
-                displayName: "Sonnet 5.5",
+                baseModel: "claude-sonnet-5-6",
+                idSlug: "sonnet-5-6",
+                displayName: "Sonnet 5.6",
                 maxOutputTokens: 128000,
                 provider: "anthropic",
                 providerKey: "claude",

@@ -47,6 +47,8 @@ enum FactoryModelPreferences {
         switch trimmed {
         case "gpt-6-astra", "gpt-6.2-astra": return "gpt-6.3-astra"
         case "gpt-6.1-sol": return "gpt-6.2-sol"
+        case "opus-5-5": return "opus-5-6"
+        case "sonnet-5-5": return "sonnet-5-6"
         default: return trimmed
         }
     }

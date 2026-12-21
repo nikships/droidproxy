@@ -17,7 +17,7 @@ final class ModelAvailabilityTests: XCTestCase {
     }
 
     private func judge(
-        _ model: String = "claude-opus-5-5",
+        _ model: String = "claude-opus-5-6",
         provider: ServiceType = .claude,
         enabled: Bool = true,
         accounts: [AvailabilityJudge.Account],
@@ -145,24 +145,24 @@ final class ModelAvailabilityTests: XCTestCase {
             window("Weekly (Sonnet)", used: 10)
         ])]
         XCTAssertEqual(
-            judge("claude-opus-5-5", accounts: [account("a")], usages: usages),
+            judge("claude-opus-5-6", accounts: [account("a")], usages: usages),
             .exhausted(until: now.addingTimeInterval(90_000), window: "Weekly (Opus)", account: "a@x.com")
         )
-        XCTAssertEqual(judge("claude-sonnet-5-5", accounts: [account("a")], usages: usages), .ok)
+        XCTAssertEqual(judge("claude-sonnet-5-6", accounts: [account("a")], usages: usages), .ok)
         XCTAssertEqual(judge("claude-haiku-5-5", accounts: [account("a")], usages: usages), .ok)
         XCTAssertEqual(judge("claude-fable-5-2", accounts: [account("a")], usages: usages), .ok)
 
         let sonnetOut = [usage("a", .claude, [window("5-hour", used: 20), window("Weekly (Sonnet)", used: 100)])]
-        XCTAssertEqual(judge("claude-opus-5-5", accounts: [account("a")], usages: sonnetOut), .ok)
+        XCTAssertEqual(judge("claude-opus-5-6", accounts: [account("a")], usages: sonnetOut), .ok)
         XCTAssertEqual(
-            judge("claude-sonnet-5-5", accounts: [account("a")], usages: sonnetOut),
+            judge("claude-sonnet-5-6", accounts: [account("a")], usages: sonnetOut),
             .exhausted(until: now.addingTimeInterval(3_600), window: "Weekly (Sonnet)", account: "a@x.com")
         )
     }
 
     func testSharedWindowsCoverEveryModel() {
         let usages = [usage("a", .claude, [window("Weekly", used: 100)])]
-        for model in ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"] {
+        for model in ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2"] {
             XCTAssertEqual(
                 judge(model, accounts: [account("a")], usages: usages),
                 .exhausted(until: now.addingTimeInterval(3_600), window: "Weekly", account: "a@x.com"),
@@ -175,12 +175,12 @@ final class ModelAvailabilityTests: XCTestCase {
         XCTAssertTrue(AvailabilityJudge.window("5-hour", covers: "gpt-6.1-sol"))
         XCTAssertTrue(AvailabilityJudge.window("Weekly", covers: "gpt-6.1-sol"))
         XCTAssertTrue(AvailabilityJudge.window("Monthly", covers: "grok-4.7"))
-        XCTAssertTrue(AvailabilityJudge.window("Weekly (Opus)", covers: "claude-opus-5-5"))
-        XCTAssertFalse(AvailabilityJudge.window("Weekly (Opus)", covers: "claude-sonnet-5-5"))
-        XCTAssertTrue(AvailabilityJudge.window("Weekly (Sonnet)", covers: "claude-sonnet-5-5"))
+        XCTAssertTrue(AvailabilityJudge.window("Weekly (Opus)", covers: "claude-opus-5-6"))
+        XCTAssertFalse(AvailabilityJudge.window("Weekly (Opus)", covers: "claude-sonnet-5-6"))
+        XCTAssertTrue(AvailabilityJudge.window("Weekly (Sonnet)", covers: "claude-sonnet-5-6"))
         XCTAssertFalse(AvailabilityJudge.window("Weekly (Sonnet)", covers: "claude-fable-5-2"))
-        XCTAssertFalse(AvailabilityJudge.window("Weekly (OAuth Apps)", covers: "claude-opus-5-5"))
-        XCTAssertFalse(AvailabilityJudge.window("Weekly (Cowork)", covers: "claude-sonnet-5-5"))
+        XCTAssertFalse(AvailabilityJudge.window("Weekly (OAuth Apps)", covers: "claude-opus-5-6"))
+        XCTAssertFalse(AvailabilityJudge.window("Weekly (Cowork)", covers: "claude-sonnet-5-6"))
         XCTAssertFalse(AvailabilityJudge.window("Weekly (Omelette)", covers: "claude-haiku-5-5"))
     }
 

@@ -83,24 +83,24 @@ Open `~/.factory/settings.json` and add the following to the `customModels` arra
       "provider": "anthropic"
     },
     {
-      "model": "claude-opus-5-5",
-      "id": "custom:droidproxy:opus-5-5",
+      "model": "claude-opus-5-6",
+      "id": "custom:droidproxy:opus-5-6",
       "index": 1,
       "baseUrl": "http://localhost:8317",
       "apiKey": "dummy-not-used",
-      "displayName": "DroidProxy: Opus 5.5",
+      "displayName": "DroidProxy: Opus 5.6",
       "maxOutputTokens": 128000,
       "noImageSupport": false,
       "provider": "anthropic"
     },
     {
-      "model": "claude-sonnet-4-6",
-      "id": "custom:droidproxy:sonnet-4-6",
+      "model": "claude-sonnet-5-6",
+      "id": "custom:droidproxy:sonnet-5-6",
       "index": 2,
       "baseUrl": "http://localhost:8317",
       "apiKey": "dummy-not-used",
-      "displayName": "DroidProxy: Sonnet 4.6",
-      "maxOutputTokens": 64000,
+      "displayName": "DroidProxy: Sonnet 5.6",
+      "maxOutputTokens": 128000,
       "noImageSupport": false,
       "provider": "anthropic"
     },
@@ -192,9 +192,8 @@ GPT 6.3 Astra depend on Codex client features and are not offered through Droid.
 Reasoning effort is selected per session in Droid CLI's model picker. DroidProxy registers each model with its native reasoning levels, preserves the selected value, and lets CLIProxyAPI translate it to the upstream provider format. Supported levels per model:
 
 - Fable 5.2: `low`, `medium`, `high`, `xhigh`, or `max`
-- Opus 5.5: `low`, `medium`, `high`, `xhigh`, or `max`
+- Opus 5.6, Sonnet 5.6: `low`, `medium`, `high`, `xhigh`, or `max`
 - Haiku 5.5: `low`, `medium`, `high`, `xhigh`, or `max`
-- Sonnet 4.6: `low`, `medium`, `high`, or `max`
 - GPT 6.3 Astra, GPT 6.2 Sol, GPT 6.1 Terra, GPT 6 Luna: `low`, `medium`, `high`, `xhigh`, or `max`
 - Gemini 3 Flash: `minimal`, `low`, `medium`, or `high`
 

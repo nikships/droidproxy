@@ -38,8 +38,8 @@ final class DroidProxyModelCatalogTests: XCTestCase {
     func testCatalogModelsSetVerifiedFactoryBaseModelIDs() throws {
         let expected: [String: String] = [
             "custom:droidproxy:fable-5-2": "claude-fable-5.2",
-            "custom:droidproxy:opus-5-5": "claude-opus-5-5",
-            "custom:droidproxy:sonnet-5-5": "claude-sonnet-5-5",
+            "custom:droidproxy:opus-5-6": "claude-opus-5-5",
+            "custom:droidproxy:sonnet-5-6": "claude-sonnet-5-5",
             "custom:droidproxy:haiku-5-5": "claude-haiku-5-5",
             "custom:droidproxy:gpt-6.3-astra": "gpt-6.3-astra",
             "custom:droidproxy:gpt-6.2-sol": "gpt-6.2-sol",
@@ -188,43 +188,40 @@ final class DroidProxyModelCatalogTests: XCTestCase {
                        + XCTUnwrap(fable["maxOutputTokens"] as? Int), 1_000_000)
     }
 
-    func testOpus55ExposesFullEffortLevels() throws {
-        let opus55 = try XCTUnwrap(settingsEntry(id: "custom:droidproxy:opus-5-5"))
+    func testOpus56ExposesFullEffortLevels() throws {
+        let opus = try XCTUnwrap(settingsEntry(id: "custom:droidproxy:opus-5-6"))
 
-        XCTAssertEqual(opus55["model"] as? String, "claude-opus-5-5")
-        XCTAssertEqual(opus55["displayName"] as? String, "DroidProxy: Opus 5.5")
-        XCTAssertEqual(opus55["provider"] as? String, "anthropic")
-        XCTAssertEqual(opus55["baseUrl"] as? String, "http://localhost:8317")
-        XCTAssertEqual(opus55["enableThinking"] as? Bool, true)
-        XCTAssertEqual(opus55["reasoningEffort"] as? String, "xhigh")
-        XCTAssertEqual(opus55["defaultReasoningEffort"] as? String, "xhigh")
-        XCTAssertEqual(opus55["supportedReasoningEfforts"] as? [String], ["low", "medium", "high", "xhigh", "max"])
-        XCTAssertEqual(opus55["maxOutputTokens"] as? Int, 128000)
+        XCTAssertEqual(opus["model"] as? String, "claude-opus-5-6")
+        XCTAssertEqual(opus["displayName"] as? String, "DroidProxy: Opus 5.6")
+        XCTAssertEqual(opus["provider"] as? String, "anthropic")
+        XCTAssertEqual(opus["baseUrl"] as? String, "http://localhost:8317")
+        XCTAssertEqual(opus["enableThinking"] as? Bool, true)
+        XCTAssertEqual(opus["reasoningEffort"] as? String, "xhigh")
+        XCTAssertEqual(opus["defaultReasoningEffort"] as? String, "xhigh")
+        XCTAssertEqual(opus["supportedReasoningEfforts"] as? [String], ["low", "medium", "high", "xhigh", "max"])
+        XCTAssertEqual(opus["maxOutputTokens"] as? Int, 128000)
     }
 
     func testApplyWritesOnlyLatestOpusAndFableForClaudeProvider() throws {
         // Apply/Re-apply serializes every enabled definition via settingsModels();
-        // Claude OAuth writes only the latest Opus (5.5) and Fable (5.2).
+        // Claude OAuth writes only the latest Opus (5.6) and Fable (5.2).
         let claudeModels = DroidProxyModelCatalog.settingsModels { $0 == "claude" }
         let ids = Set(claudeModels.compactMap { $0["id"] as? String })
-        XCTAssertTrue(ids.contains("custom:droidproxy:opus-5-5"))
+        XCTAssertTrue(ids.contains("custom:droidproxy:opus-5-6"))
         XCTAssertTrue(ids.contains("custom:droidproxy:fable-5-2"))
-        for retired in ["opus-5", "opus-4-8", "fable-5", "fable-5-1"] {
+        for retired in ["opus-5", "opus-4-8", "opus-5-5", "fable-5", "fable-5-1"] {
             XCTAssertFalse(ids.contains("custom:droidproxy:\(retired)"))
         }
-
-        let opus55 = try XCTUnwrap(settingsEntry(id: "custom:droidproxy:opus-5-5"))
-        XCTAssertEqual(opus55["model"] as? String, "claude-opus-5-5")
-        XCTAssertEqual(opus55["displayName"] as? String, "DroidProxy: Opus 5.5")
-
     }
 
-    func testSonnet55UsesNativeModelIDAndExposesFullLevels() throws {
-        let sonnet = try XCTUnwrap(settingsEntry(id: "custom:droidproxy:sonnet-5-5"))
+    func testSonnet56UsesNativeModelIDAndExposesFullLevels() throws {
+        let sonnet = try XCTUnwrap(settingsEntry(id: "custom:droidproxy:sonnet-5-6"))
         XCTAssertNil(settingsEntry(id: "custom:droidproxy:sonnet-5"))
+        XCTAssertNil(settingsEntry(id: "custom:droidproxy:sonnet-5-5"))
 
-        XCTAssertEqual(sonnet["model"] as? String, "claude-sonnet-5-5")
-        XCTAssertEqual(sonnet["displayName"] as? String, "DroidProxy: Sonnet 5.5")
+        XCTAssertEqual(sonnet["model"] as? String, "claude-sonnet-5-6")
+        XCTAssertEqual(sonnet["displayName"] as? String, "DroidProxy: Sonnet 5.6")
+        XCTAssertEqual(sonnet["maxOutputTokens"] as? Int, 128000)
         XCTAssertEqual(sonnet["enableThinking"] as? Bool, true)
         XCTAssertEqual(sonnet["reasoningEffort"] as? String, "xhigh")
         XCTAssertEqual(sonnet["defaultReasoningEffort"] as? String, "xhigh")

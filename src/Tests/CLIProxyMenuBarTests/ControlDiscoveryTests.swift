@@ -162,6 +162,36 @@ final class FactoryModelsTests: XCTestCase {
         XCTAssertFalse(FactoryModels.status(settingsAt: settings, expected: models, catalogIDs: ids).stale)
     }
 
+    func testReapplyReplacesClaude55With56AndPreservesOtherModels() throws {
+        try writeSettings([
+            "theme": "dark",
+            "customModels": [
+                ["id": "mine", "model": "x"],
+                ["id": "custom:droidproxy:opus-5-5", "model": "claude-opus-5-5"],
+                ["id": "custom:droidproxy:sonnet-5-5", "model": "claude-sonnet-5-5"]
+            ]
+        ])
+        let models = DroidProxyModelCatalog.settingsModels { $0 == "claude" }
+        let ids = Set(models.compactMap { $0["id"] as? String })
+        XCTAssertTrue(FactoryModels.status(settingsAt: settings, expected: models, catalogIDs: ids).stale)
+
+        _ = try FactoryModels.apply(settingsAt: settings, models: models, catalogIDs: ids)
+
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: settings)) as? [String: Any])
+        XCTAssertEqual(json["theme"] as? String, "dark")
+        let applied = try XCTUnwrap(json["customModels"] as? [[String: Any]])
+        let appliedIDs = applied.compactMap { $0["id"] as? String }
+        XCTAssertTrue(appliedIDs.contains("mine"))
+        XCTAssertFalse(appliedIDs.contains("custom:droidproxy:opus-5-5"))
+        XCTAssertFalse(appliedIDs.contains("custom:droidproxy:sonnet-5-5"))
+        for (slug, model) in [("opus-5-6", "claude-opus-5-6"), ("sonnet-5-6", "claude-sonnet-5-6")] {
+            let entry = try XCTUnwrap(applied.first { ($0["id"] as? String) == "custom:droidproxy:\(slug)" })
+            XCTAssertEqual(entry["model"] as? String, model)
+            XCTAssertEqual(entry["supportedReasoningEfforts"] as? [String], ["low", "medium", "high", "xhigh", "max"])
+        }
+        XCTAssertFalse(FactoryModels.status(settingsAt: settings, expected: models, catalogIDs: ids).stale)
+    }
+
     func testApplyWithoutSettingsHasNoBackup() throws {
         let result = try FactoryModels.apply(settingsAt: settings, models: expected, catalogIDs: catalogIDs)
         XCTAssertNil(result.backup)
