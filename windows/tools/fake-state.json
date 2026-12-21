@@ -11,8 +11,8 @@
         { "id": "dev@example.com", "displayName": "dev@example.com · Personal Max", "email": "dev@example.com", "expired": false, "disabled": false } ],
       "models": [
         { "slug": "fable-5-1", "displayName": "Fable 5.1", "enabled": true, "installed": true },
-        { "slug": "opus-5-5", "displayName": "Opus 5.5", "enabled": true, "installed": true },
-        { "slug": "sonnet-5-5", "displayName": "Sonnet 5.5", "enabled": true, "installed": true },
+        { "slug": "opus-5-6", "displayName": "Opus 5.6", "enabled": true, "installed": true },
+        { "slug": "sonnet-5-6", "displayName": "Sonnet 5.6", "enabled": true, "installed": true },
         { "slug": "haiku-5-5", "displayName": "Haiku 5.5", "enabled": false, "installed": false } ] },
     { "id": "codex", "name": "Codex", "icon": "icon-codex.png", "color": "#74AA9C", "kind": "standard", "enabled": true, "primerApplies": true, "authenticating": false,
       "accounts": [ { "id": "alex@example.com", "displayName": "alex@example.com", "email": "alex@example.com", "expired": false, "disabled": false } ],
