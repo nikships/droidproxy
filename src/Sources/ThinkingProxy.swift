@@ -496,10 +496,10 @@ class ThinkingProxy {
         "claude-haiku-5-5"
     ]
 
-    /// Droid picks the thinking format from a custom model's `baseModelId`. With a Sonnet 5.5
-    /// base, calls it makes with reasoning off (such as compaction) use `between_tools`, which
-    /// these models reject. Anthropic's error recommends `adaptive` at low effort, and Droid
-    /// already sends the low effort.
+    /// Droid picks the thinking format from a custom model's `baseModelId`. Sonnet 5.6 entries
+    /// in Factory settings that still name a Sonnet 5.5 base make Droid's reasoning-off calls
+    /// (such as compaction) use `between_tools`, which these models reject. Anthropic's error
+    /// recommends `adaptive` at low effort, and Droid already sends the low effort.
     private func replaceUnsupportedBetweenToolsThinking(jsonString: String, fields: RequestJSONFields?) -> String? {
         guard let model = fields?.model,
               Self.modelsRejectingBetweenToolsThinking.contains(model),
