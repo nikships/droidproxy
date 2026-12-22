@@ -77,11 +77,6 @@ quota-exceeded:
 # Claude, Codex (GPT), Gemini tokens in ~/.cli-proxy-api/ will be used
 # No fallback - users must authenticate providers they want to use
 
-# Temporary remote model catalog override until router-for-me/models#120 and
-# router-for-me/CLIProxyAPI#9248 ship in a mainline CLIProxyAPI release.
-models:
-  catalog: "https://raw.githubusercontent.com/toppercodes/models/a6d07d972a4906c15bacbd11b13b36cb4dbb9999/models.json"
-
 # No API keys needed for OAuth-based providers
 generative-language-api-key: []
 
