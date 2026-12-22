@@ -253,8 +253,7 @@ enum DroidProxyModelCatalog {
                 kind: .claudeAdaptive,
                 levels: claudeAdvancedLevels,
                 defaultLevelValue: "xhigh",
-                // Factory does not list built-in 5.6 models yet.
-                factoryBaseModelID: "claude-opus-5-5"
+                factoryBaseModelID: "claude-opus-5-6"
             ),
             DroidProxyModelDefinition(
                 baseModel: "claude-sonnet-5-6",
@@ -267,7 +266,7 @@ enum DroidProxyModelCatalog {
                 kind: .claudeAdaptive,
                 levels: claudeAdvancedLevels,
                 defaultLevelValue: "xhigh",
-                factoryBaseModelID: "claude-sonnet-5-5"
+                factoryBaseModelID: "claude-sonnet-5-6"
             ),
             DroidProxyModelDefinition(
                 baseModel: "claude-haiku-5-5",

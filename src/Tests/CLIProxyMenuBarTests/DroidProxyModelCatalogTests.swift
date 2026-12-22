@@ -38,8 +38,8 @@ final class DroidProxyModelCatalogTests: XCTestCase {
     func testCatalogModelsSetVerifiedFactoryBaseModelIDs() throws {
         let expected: [String: String] = [
             "custom:droidproxy:fable-5-2": "claude-fable-5.2",
-            "custom:droidproxy:opus-5-6": "claude-opus-5-5",
-            "custom:droidproxy:sonnet-5-6": "claude-sonnet-5-5",
+            "custom:droidproxy:opus-5-6": "claude-opus-5-6",
+            "custom:droidproxy:sonnet-5-6": "claude-sonnet-5-6",
             "custom:droidproxy:haiku-5-5": "claude-haiku-5-5",
             "custom:droidproxy:gpt-6.3-astra": "gpt-6.3-astra",
             "custom:droidproxy:gpt-6.2-sol": "gpt-6.2-sol",
