@@ -10,6 +10,8 @@ import Network
    request enables thinking, so Claude emits visible thinking blocks. Always strips
    `fast-mode-*` on Claude requests so CLIProxyAPI does not treat seat-cap 429s as
    request-scoped (Claude has no Fast mode).
+ - Replaces `thinking.type` `between_tools` with `adaptive` for the Claude models that
+   reject it.
  - Injects `service_tier: "priority"` for OpenAI Responses API requests on user-enabled
    GPT fast-mode models (these toggles are independent of reasoning effort).
  - Rewrites Gemini `/v1/responses` to `/v1/chat/completions` since the backend does not
@@ -347,6 +349,10 @@ class ThinkingProxy {
                 modifiedBody = result
                 requestFields = inspectRequestJSONFields(in: modifiedBody)
             }
+            if let result = replaceUnsupportedBetweenToolsThinking(jsonString: modifiedBody, fields: requestFields) {
+                modifiedBody = result
+                requestFields = inspectRequestJSONFields(in: modifiedBody)
+            }
             if AppPreferences.yoloMode, let result = YoloPromptFilter.filter(modifiedBody) {
                 modifiedBody = result.body
                 requestFields = inspectRequestJSONFields(in: modifiedBody)
@@ -479,6 +485,33 @@ class ThinkingProxy {
         var result = jsonString
         result.replaceSubrange(modelLocation.valueRange, with: "\"\(backendModel)\"")
         ThinkingProxy.fileLog("REWRITE MODEL: \(model) -> \(backendModel) (Antigravity alias)")
+        return result
+    }
+
+    /// Claude models that answer `thinking.type` `between_tools` with a 400.
+    static let modelsRejectingBetweenToolsThinking: Set<String> = [
+        "claude-fable-5-2",
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
+        "claude-haiku-5-5"
+    ]
+
+    /// Droid picks the thinking format from a custom model's `baseModelId`. With a Sonnet 5.5
+    /// base, calls it makes with reasoning off (such as compaction) use `between_tools`, which
+    /// these models reject. Anthropic's error recommends `adaptive` at low effort, and Droid
+    /// already sends the low effort.
+    private func replaceUnsupportedBetweenToolsThinking(jsonString: String, fields: RequestJSONFields?) -> String? {
+        guard let model = fields?.model,
+              Self.modelsRejectingBetweenToolsThinking.contains(model),
+              fields?.thinkingType == "between_tools",
+              let thinking = fields?.thinkingLocation,
+              let type = objectStringField(in: jsonString, objectRange: thinking.valueRange, key: "type") else {
+            return nil
+        }
+
+        var result = jsonString
+        result.replaceSubrange(type.location.valueRange, with: "\"adaptive\"")
+        ThinkingProxy.fileLog("REWRITE THINKING: between_tools -> adaptive (\(model) rejects between_tools)")
         return result
     }
 

@@ -101,6 +101,23 @@ final class RequestJournalRelayTests: XCTestCase {
         XCTAssertTrue(forwarded.contains("Content-Length: \(expected.utf8.count)\r\n"), file: file, line: line)
     }
 
+    func testBetweenToolsThinkingBecomesAdaptiveOnlyForModelsThatRejectIt() throws {
+        let path = "/v1/messages"
+        func body(_ model: String, _ thinking: String, effort: String = "low") -> String {
+            #"{"model":"\#(model)","max_tokens":24486,"thinking":\#(thinking),"output_config":{"effort":"\#(effort)"},"messages":[{"role":"user","content":"{\"type\":\"between_tools\"}"}]}"#
+        }
+        for model in ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"] {
+            try assertForwardedBody(body(model, #"{"type":"between_tools"}"#), path: path,
+                                    expected: body(model, #"{"type":"adaptive"}"#))
+        }
+        let supported = body("claude-sonnet-5-5", #"{"type":"between_tools"}"#)
+        try assertForwardedBody(supported, path: path, expected: supported)
+        for thinking in [#"{"type":"adaptive","display":"summarized"}"#, #"{"type":"disabled"}"#] {
+            let unchanged = body("claude-sonnet-5-6", thinking, effort: "high")
+            try assertForwardedBody(unchanged, path: path, expected: unchanged)
+        }
+    }
+
     func testPersistentEffortOnlyOverridesAstra63Responses() throws {
         let defaults = UserDefaults.standard
         let key = AppPreferences.gpt63AstraPersistentEffortKey
