@@ -7,8 +7,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ## [Unreleased]
 
 ### Fixed
-- **Compaction on Sonnet 5.6** -- Droid's automatic compaction no longer fails with `"thinking.type.between_tools" is not supported for this model`. The proxy sends `adaptive` thinking instead for the Claude models that reject `between_tools` (Fable 5.2, Opus 5.6, Sonnet 5.6, Haiku 5.5). The reasoning effort Droid sends is unchanged.
-- **Opus 5.6 and Sonnet 5.6 use their own Factory base models** -- Their `baseModelId` is now `claude-opus-5-6` / `claude-sonnet-5-6`, so Droid uses its built-in 5.6 definitions instead of the 5.5 ones. Apply Factory Models again to update existing entries.
+- **Opus 5.6 and Sonnet 5.6 use their own Factory base models** -- Their `baseModelId` is now `claude-opus-5-6` / `claude-sonnet-5-6`, so Droid no longer sends Sonnet 5.6 the 5.5-only `between_tools` thinking type, which made automatic compaction fail with a 400. Apply Factory Models again to update existing entries.
 
 ### Changed (Claude 5.6)
 - **Opus 5.6 and Sonnet 5.6 replace Opus 5.5 and Sonnet 5.5** -- Claude OAuth now registers `claude-opus-5-6` and `claude-sonnet-5-6` as `custom:droidproxy:opus-5-6` and `custom:droidproxy:sonnet-5-6`, with `low` / `medium` / `high` / `xhigh` / `max` effort (default `xhigh`) and a 128k output-token ceiling. Re-applying Factory models prunes the 5.5 entries, and an Opus 5.5 or Sonnet 5.5 opt-out carries over. Haiku 5.5 and the Antigravity Claude 5.5 entries are unchanged. Requires a bundled CLIProxyAPI whose model registry lists both 5.6 ids.
