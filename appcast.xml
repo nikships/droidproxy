@@ -6,6 +6,19 @@
     <description>Most recent updates to DroidProxy</description>
     <language>en</language>
     <item>
+      <title>Version 1.8.261</title>
+      <sparkle:version>1269</sparkle:version>
+      <sparkle:shortVersionString>1.8.261</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <pubDate>Sun, 27 Dec 2026 17:59:50 GMT</pubDate>
+      <enclosure url="https://github.com/nikships/droidproxy/releases/download/v1.8.261/DroidProxy-arm64.zip" type="application/octet-stream" sparkle:edSignature="K7WC66NlH7Fr9LXlVfSnoFnNxaZvZ9JKA7JYYUCZ8ejRbx4Xx1k+OJeVZMxAq5IXNY9YOhGT+IwGVEVrbcahDw==" length="32497696" />
+      <sparkle:deltas>
+        <enclosure url="https://github.com/nikships/droidproxy/releases/download/v1.8.261/DroidProxy-arm64-from-1267.delta" type="application/octet-stream" sparkle:edSignature="tr1aS9p94XbScAwL5WigU0xkiYgeqZ4IgrFj+AiGqlsPdmw8z7pdgGNbPkOX0TeFpiHJh+z1yKOmIN54jQ4EBw==" length="3457330" sparkle:deltaFrom="1267" />
+        <enclosure url="https://github.com/nikships/droidproxy/releases/download/v1.8.261/DroidProxy-arm64-from-1265.delta" type="application/octet-stream" sparkle:edSignature="cPmyxbivlisKlYrW0kHiw728/s3ERj1e8zKfu0oDp5id/CYYoszzdGFAxn/HAGPA8gBnZwC6huuM9nI7+owcDA==" length="3924262" sparkle:deltaFrom="1265" />
+        <enclosure url="https://github.com/nikships/droidproxy/releases/download/v1.8.261/DroidProxy-arm64-from-1263.delta" type="application/octet-stream" sparkle:edSignature="wyLzYQfAlWBmK5mYlQL63qHf1vQJ8LeapKEoh4OZmpWoIcKcEobdHaW6833/EBQ+vwKH8E1mlO4wgQf5wBQkCA==" length="3885274" sparkle:deltaFrom="1263" />
+      </sparkle:deltas>
+    </item>
+    <item>
       <title>Version 1.8.260</title>
       <sparkle:version>1267</sparkle:version>
       <sparkle:shortVersionString>1.8.260</sparkle:shortVersionString>
