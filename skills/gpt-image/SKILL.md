@@ -2,7 +2,7 @@
 name: gpt-image
 version: 3.2.0
 description: |
-  Generate or edit images at maximum resolution via GPT Image 2.6 Sunburst through
+  Generate or edit images by requesting GPT Image 2.6 Sunburst through
   DroidProxy Codex OAuth (no OPENAI_API_KEY). Use when the user asks to
   generate, create, draw, or edit an image with GPT, OpenAI, Codex,
   gpt-image, or DALL-E, including transparent PNGs, and DroidProxy Codex
@@ -41,7 +41,9 @@ available through this backend. Keep the model and opt-in features explicit.
 Never silently rename 2.6 to 2.5, drop markup, or return a raster image as an
 SVG/GIF.
 
-Request **maximum resolution and `quality: "max"`** for still images unless the user specifies otherwise. Choose the aspect ratio from the brief or base image. Report the delivered dimensions, especially when smaller than requested. Never present an upscale as native output.
+Request **the largest size for the chosen aspect ratio and `quality: "max"`** for still images unless the user specifies otherwise. Choose the aspect ratio from the brief or base image.
+
+**ChatGPT subscription output:** Codex OAuth can honor the aspect ratio while ignoring exact dimensions and quality. Native 4K is unverified on this route. Check the saved file and report its pixel dimensions and the quality the service returned. If they differ from the request, state the difference without suggesting alternatives. See [measured results](COMPATIBILITY.md#requested-versus-delivered-size).
 
 Use this for generating or editing visual assets, not for understanding an
 image the user already attached.
@@ -78,7 +80,7 @@ The backend aliases `gpt-image-2.5` and `gpt-image-2.6` are also passed through.
 OpenAI API support is not a promise of OAuth backend support; older models
 may have different parameter limits. `gpt-image-1` shut down October 23, 2026.
 
-## Maximum resolution by aspect ratio
+## Maximum request size by aspect ratio
 
 With the Bun helper, use `size: "W:H"` (positive integers, width first). It reduces the ratio, sets the largest exact `WIDTHxHEIGHT` and prefixes a canvas instruction because Codex can ignore the size field. For a verbatim prompt, supply the corresponding pixel size instead. Raw HTTP takes pixels or `auto`, never a colon ratio. Explicit pixel sizes pass through unchanged.
 
@@ -89,7 +91,7 @@ bun "$SKILL/scripts/image.ts" sizes > sizes.json
 jq -r '.["16:9"]' sizes.json
 ```
 
-| Landscape | Maximum pixels | Portrait | Maximum pixels |
+| Landscape | Largest request | Portrait | Largest request |
 |---|---|---|---|
 | 1:1 | 2880x2880 | 1:1 | 2880x2880 |
 | 5:4 | 3200x2560 | 4:5 | 2560x3200 |

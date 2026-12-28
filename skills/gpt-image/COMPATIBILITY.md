@@ -21,7 +21,9 @@ Authorization: Bearer dummy-not-used
 
 ## Requested versus delivered size
 
-Live Sunburst tests through `:8317` with `quality: "max"` returned these native PNG dimensions. These are observations, not output limits. With only the size field, all four requests returned 1536x1024. Including the ratio and dimensions in the prompt preserved the intended shape:
+ChatGPT subscription tests through DroidProxy requested `gpt-image-2.6-sunburst` at `quality: "max"`. The PNGs measured about **1.57 megapixels** across aspect ratios. This is an observed pattern, not a published limit. A 3840×2160 request returned 1672×941, consistent with [independent Codex reports](https://github.com/openai/codex/issues/28723).
+
+With only the size field, all four requests returned 1536x1024. Including the ratio and dimensions in the prompt preserved the intended shape:
 
 | Ratio | Largest API request | Returned PNG |
 |---|---|---|
