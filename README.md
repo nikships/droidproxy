@@ -33,7 +33,7 @@ Existing installs update via Sparkle. For the previous three releases, Sparkle c
 - **Usage tracking** -- Claude (5-hour + weekly), Codex (whichever of 5-hour, weekly, or monthly the plan has), SuperGrok (weekly), and Mistral (monthly Vibe and API budgets) quota windows rendered as compact ring-gauge cards in the **OAuth Quota Usage** section of the Settings window. Fetched directly from each provider's OAuth API (no `codex` CLI dependency) and refreshed on demand via the inline refresh button.
 - **Mistral** -- Sign in with your Mistral account (the same browser flow as Vibe CLI) or paste a Vibe or Studio API key, with several keys and automatic failover. Mistral Large 4, Medium 3.5, Small 4, and GLM 5.3 / GLM 5.3 Flash (hosted by Mistral) are registered as Factory custom models over Chat Completions. Monthly Vibe and API budgets are read from the (undocumented) `/v1/billing/budget` endpoint and shown as quota rings; the endpoint can return no budget for some keys (HTTP 403/404), in which case no rings appear.
 - **Grok Imagine (image gen)** -- With Grok OAuth connected, DroidProxy also forwards OpenAI-compatible image requests (`POST /v1/images/generations` for `grok-imagine-*` models) to `api.x.ai` — no `XAI_API_KEY`. Factory/Droid does not call that endpoint on its own; use the bundled skill below.
-- **GPT Image (Codex OAuth)** -- The bundled skill uses GPT Image 2.6 Flare (speed, default) and Sunburst (quality/detail), with opt-in complexity and markup-guided edits. Requests go to `/v1/images/generations` or `/v1/images/edits`, not chat. SVG and GIF output are not available through this backend. Older 2.5 models remain explicitly selectable. No `OPENAI_API_KEY`. See [compatibility](skills/gpt-image/COMPATIBILITY.md).
+- **GPT Image (Codex OAuth)** -- The bundled skill defaults to GPT Image 2.6 Sunburst, with optional Flare, complexity and markup-guided edits. Requests go to `/v1/images/generations` or `/v1/images/edits`, not chat. SVG and GIF output are not available through this backend. Older 2.5 models remain explicitly selectable. No `OPENAI_API_KEY`. See [compatibility](skills/gpt-image/COMPATIBILITY.md).
 
 ## Setup
 
@@ -55,7 +55,7 @@ Copy the whole GPT skill directory, including its dependency-free Bun helper in 
 Then in Droid, ask to generate an image (or invoke the skill). Both skills post to `http://localhost:8317/v1/images/generations` with `Authorization: Bearer dummy-not-used`:
 
 - **Grok** — model `grok-imagine-image-2.0`; ThinkingProxy injects your Grok OAuth token and forwards to xAI.
-- **GPT** — default `gpt-image-2.6-flare`, or `gpt-image-2.6-sunburst` for detailed work. CLIProxyAPI injects Codex OAuth.
+- **GPT** — `gpt-image-2.6-sunburst` requests maximum quality and the largest exact size for a ratio such as `16:9`. Run `bun skills/gpt-image/scripts/image.ts sizes` for the full list. Codex OAuth can return smaller images.
 
 **Requirements:** DroidProxy running, the matching provider connected in Settings. Image gen is separate from chat — selecting “DroidProxy: Grok 4.7” or “DroidProxy: GPT 5.x” alone does not generate images.
 

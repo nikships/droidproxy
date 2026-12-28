@@ -19,8 +19,18 @@ Authorization: Bearer dummy-not-used
 | `output_format: "gif"` | HTTP 400, `GIF output is not enabled for this request.` |
 | `size`, `quality` | The response values can differ from the request |
 
-Unit tests use an isolated local contract server; they do not prove provider
-acceptance.
+## Requested versus delivered size
+
+Live Sunburst tests through `:8317` with `quality: "max"` returned these native PNG dimensions. These are observations, not output limits. With only the size field, all four requests returned 1536x1024. Including the ratio and dimensions in the prompt preserved the intended shape:
+
+| Ratio | Largest API request | Returned PNG |
+|---|---|---|
+| 1:1 | 2880x2880 | 1254x1254 |
+| 16:9 | 3840x2160 | 1672x941 |
+| 9:16 | 2160x3840 | 941x1672 |
+| 3:1 | 3840x1280 | 2172x724 |
+
+The service reported `low` or `medium` quality. A single-base recolor and an alpha-mask edit both returned 1536x1024. A two-image edit using a 1672x941 base returned 1672x941. Compare the CLI's `requested` object with the response `size` and `quality`, then check the file itself. The helper never resamples output.
 
 ## Backend boundary
 
@@ -42,8 +52,9 @@ skill, not the Codex subscription quota gauge.
 - [Sunburst model](https://developers.openai.com/api/docs/models/gpt-image-2.6-sunburst)
 - [Generation guide](https://developers.openai.com/api/docs/guides/image-generation)
 - [Prompting guide](https://developers.openai.com/api/docs/guides/image-prompting)
-- [Generate API reference](https://developers.openai.com/api/reference/cli/resources/images/methods/generate/index.md)
+- [Generate API reference](https://developers.openai.com/api/reference/resources/images/methods/generate/index.md)
+- [Edit API reference](https://developers.openai.com/api/reference/resources/images/methods/edit/index.md)
 
 The guide documents 2–64 GIF frames; the API reference documents 2–16.
 The helper leaves the upper bound to the API unless `GPT_IMAGE_MAX_FRAMES`
-sets a local cap. The helper does not impose 2.5 custom-size limits on 2.6.
+sets a local cap. The still-image size grid does not apply to GIFs.

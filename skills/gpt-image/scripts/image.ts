@@ -41,11 +41,49 @@ function imageReference(ref: any, name: string) {
     throw new Error("SVG input is not supported for edits");
 }
 
+// Enumerate the Images API grid in ascending width. The final entry for each
+// reduced ratio is its largest exact canvas, including uncommon print sizes.
+function ratio(w: number, h: number) {
+  let a = w, b = h;
+  while (b) [a, b] = [b, a % b];
+  return `${w / a}:${h / a}`;
+}
+
+function sizes() {
+  const grid = new Map<string, string>();
+  for (let w = 16; w <= 3840; w += 16) {
+    for (let h = 16; h <= 3840; h += 16) {
+      if (w > 3 * h || h > 3 * w || w * h < 655360 || w * h > 8294400) continue;
+      grid.set(ratio(w, h), `${w}x${h}`);
+    }
+  }
+  return grid;
+}
+
+// OAuth often returns rounded dimensions (e.g. 1672x941 for 16:9).
+function baseRatio(width: number, height: number) {
+  const grid = sizes();
+  const exact = ratio(width, height);
+  if (grid.has(exact)) return exact;
+  let best = "auto", area = 0;
+  for (const [aspect, size] of grid) {
+    const [w, h] = size.split("x").map(Number);
+    if (Math.abs(w * height / (h * width) - 1) <= 0.001 && w * h > area) {
+      best = aspect;
+      area = w * h;
+    }
+  }
+  return best;
+}
+
+const is26Raster = (model: string, format?: string) =>
+  [models.sunburst, models.flare, "gpt-image-2.6"].includes(model) && format !== "gif" && format !== "svg";
+
 export function prepareRequest(operation: string, input: Request, config: Config = {}) {
   if (!["generate", "edit"].includes(operation)) throw new Error("Use generate or edit");
   if (!input || typeof input !== "object" || Array.isArray(input))
     throw new Error("Request must be a JSON object");
-  const body: Request = { ...input, model: config.model ?? input.model ?? models.flare };
+  const body: Request = { ...input, model: config.model ?? input.model ?? models.sunburst };
   if (typeof body.model !== "string" || !/^(?:gpt-image-[a-z0-9][a-z0-9.-]*|chatgpt-image-latest)$/.test(body.model))
     throw new Error("Use an image model, not a chat model");
   if (body.model === "gpt-image-1") throw new Error("gpt-image-1 was shut down on 2026-10-23");
@@ -58,9 +96,22 @@ export function prepareRequest(operation: string, input: Request, config: Config
   choose("complexity", ["low", "medium", "high"]);
   choose("background", ["auto", "opaque", "transparent"]);
   choose("output_format", ["png", "jpeg", "webp", "svg", "gif"]);
-  // 2.6's custom-resolution limits are not published. Let the API validate them.
+  if (is26Raster(body.model, body.output_format)) {
+    body.quality ??= "max";
+    body.size ??= operation === "generate" ? "1:1" : "auto";
+    if (typeof body.size === "string" && /^[1-9]\d*:[1-9]\d*$/.test(body.size)) {
+      const [w, h] = body.size.split(":").map(Number);
+      if (![w, h].every(Number.isSafeInteger)) throw new Error("Invalid size ratio");
+      const aspect = ratio(w, h);
+      const size = sizes().get(aspect);
+      if (!size) throw new Error(`No exact size for ${aspect}; use the sizes command to choose a supported ratio`);
+      body.size = size;
+      // Codex can ignore the size field unless the prompt also specifies framing.
+      body.prompt = `Canvas: ${aspect} aspect ratio, ${size} pixels.\n${body.prompt}`;
+    }
+  }
   if (present(body, "size") && (typeof body.size !== "string" || !/^(auto|[1-9]\d*x[1-9]\d*)$/.test(body.size)))
-    throw new Error("size must be auto or WIDTHxHEIGHT");
+    throw new Error("size must be auto, WIDTHxHEIGHT or a supported 2.6 raster W:H ratio");
   if (present(body, "n")) integer(body.n, 1, 10, "n");
   if (present(body, "stream") || present(body, "partial_images"))
     throw new Error("This helper saves complete JSON results; omit streaming and partial_images");
@@ -159,9 +210,20 @@ export async function sendRequest(request: ReturnType<typeof prepareRequest>, ba
 if (import.meta.main) {
   try {
     const [operation, requestFile, outputPrefix] = Bun.argv.slice(2);
+    if (operation === "sizes") {
+      console.log(JSON.stringify(Object.fromEntries(sizes()), null, 2));
+      process.exit(0);
+    }
     if (!requestFile || !outputPrefix) throw new Error("Usage: bun image.ts generate|edit /absolute/request.json /absolute/output-prefix");
     const config = configFromEnvironment(Bun.env);
-    const request = prepareRequest(operation, await Bun.file(resolve(requestFile)).json(), config);
+    const input = await Bun.file(resolve(requestFile)).json();
+    const base = input?.images?.[0]?.image_url;
+    if (operation === "edit" && input?.size == null && typeof base === "string" && /^data:image\/(png|jpeg|webp);base64,/i.test(base)
+        && is26Raster(config.model ?? input.model ?? models.sunburst, input.output_format)) {
+      const { width, height } = await new Bun.Image(Buffer.from(base.slice(base.indexOf(",") + 1), "base64")).metadata();
+      input.size = baseRatio(width, height);
+    }
+    const request = prepareRequest(operation, input, config);
     const result = await sendRequest(request, config.proxyURL);
     const images = decodeResult(result, request.body.output_format);
     const files: string[] = [];
@@ -170,7 +232,8 @@ if (import.meta.main) {
       await Bun.write(path, image.bytes, { createPath: true });
       files.push(path);
     }
-    console.log(JSON.stringify({ model: request.body.model, files, size: result.size, quality: result.quality, usage: result.usage }));
+    const requested = { size: request.body.size, quality: request.body.quality };
+    console.log(JSON.stringify({ model: request.body.model, requested, files, size: result.size, quality: result.quality, usage: result.usage }));
   } catch (error) {
     console.error(error instanceof Error ? error.message : "Image request failed");
     process.exitCode = 1;

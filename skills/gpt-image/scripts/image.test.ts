@@ -11,9 +11,10 @@ const prepare = (body = {}, features: string[] = [], operation = "generate") =>
 const encoded = (bytes: Buffer | string) => ({ data: [{ b64_json: Buffer.from(bytes).toString("base64") }] });
 
 describe("model selection and compatibility", () => {
-  test("Flare is default; Sunburst and configuration override are explicit", () => {
-    expect(prepare().body.model).toBe(models.flare);
-    expect(prepare({ model: models.sunburst }).body.model).toBe(models.sunburst);
+  test("defaults to maximum Sunburst and honors explicit settings", () => {
+    expect(prepare().body).toMatchObject({ model: models.sunburst, size: "2880x2880", quality: "max" });
+    expect(prepare({ model: models.flare, size: "auto", quality: "low" }).body)
+      .toMatchObject({ model: models.flare, size: "auto", quality: "low", prompt });
     expect(prepareRequest("generate", { prompt, model: models.flare }, { model: models.sunburst }).body.model).toBe(models.sunburst);
   });
   for (const model of [...models.previous, "gpt-image-2.5"]) {
@@ -52,7 +53,14 @@ describe("request contracts", () => {
     expect(() => prepare({ complexity: "max" }, ["complexity"])).toThrow("complexity");
     expect(() => prepare({ complexity: "high" })).toThrow("opt-in");
   });
-  test("does not apply 2.5 custom-size limits to 2.6", () => {
+  test("selects the largest exact canvas, preserves orientation and leaves explicit pixels alone", () => {
+    expect(prepare({ size: "32:18" }).body).toMatchObject({ size: "3840x2160", prompt: expect.stringContaining("16:9") });
+    expect(prepare({ size: "9:16", images: [image] }, [], "edit").body)
+      .toMatchObject({ model: models.sunburst, size: "2160x3840", quality: "max" });
+    expect(prepare({ size: "4:3" }).body.size).toBe("3264x2448");
+    expect(prepare({ size: "1:3" }).body.size).toBe("1280x3840");
+    for (const size of ["3:10", "241:240"]) expect(() => prepare({ size })).toThrow("No exact size");
+    expect(prepare({ size: "1536x864" }).body).toMatchObject({ size: "1536x864", prompt });
     expect(prepare({ size: "4000x900" }).body.size).toBe("4000x900");
     expect(() => prepare({ size: "0x1024" })).toThrow("size");
   });
