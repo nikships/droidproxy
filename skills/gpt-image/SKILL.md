@@ -1,6 +1,6 @@
 ---
 name: gpt-image
-version: 3.1.0
+version: 3.2.0
 description: |
   Generate or edit images at maximum resolution via GPT Image 2.6 Sunburst through
   DroidProxy Codex OAuth (no OPENAI_API_KEY). Use when the user asks to
@@ -11,6 +11,22 @@ description: |
 ---
 
 # GPT Image 2.6 (via DroidProxy Codex)
+
+## Attach references before generating
+
+**If you can point to what the image should depict, you MUST pass the model visual references.** This includes a subject described in words, a physical object, a place, a screenshot, a software component, or a detail to incorporate into a new scene. Use `edit` even for a completely new composition. Looking at a reference yourself, pasting a page URL into the prompt, or describing it from memory does not give the model the pixels.
+
+1. Start with the user's images and original assets. For software, capture the actual screen in the requested state and include a close crop for small controls. Remove secrets and unrelated private information before sending.
+2. **Search online for missing references.** Find clear photographs, official product images or current screenshots. Download and inspect the images, checking the version, angle, scale and details that matter. For an invented world, find real references for its terrain, structures, materials and lighting. Never substitute a generic lookalike for an exact private screen or object. If the necessary source is inaccessible, ask for it.
+3. Attach the images in `images` and check the request before sending. Name each input by number and specify what to take from it, what to preserve and what to invent. For example: “Image 1 defines the observatory's structure. Image 2 supplies the instrument panel, including every label. Show the whole facility from a new viewpoint above the cloud deck.” Reserve text-only `generate` for work without a visual referent, such as original abstract typography, or an explicit request for no references.
+
+## Ask for the full result
+
+**Push the model to deliver the complete brief on the first attempt.** GPT Image can render exact copy, dense software interfaces, intricate objects and entire landscapes. Never reduce a scene to a basic prop, replace real text with placeholders, or omit difficult details because you assume the model cannot do them. Honor intentional minimalism with precision, not less effort.
+
+Specify the relationships that make the result convincing: foreground through horizon, scale, material surfaces, light sources and reflections. For text, quote every required string and specify hierarchy, placement and typography. At full resolution, compare the output with the inputs, read the text and inspect small details. If something misses, correct it with stronger references or a targeted edit while preserving the rest of the brief.
+
+## Connection and quality
 
 POST `http://localhost:8317/v1/images/generations` (or `/edits`) with
 `Authorization: Bearer dummy-not-used`. Use `gpt-image-2.6-sunburst` for both
@@ -37,8 +53,8 @@ working directory. Write request JSON to a file, then run:
 
 ```bash
 SKILL="$HOME/.factory/skills/gpt-image"
-printf '%s\n' '{"prompt":"A brass lighthouse in a winter storm, woodblock print","size":"16:9"}' > /absolute/request.json
-bun "$SKILL/scripts/image.ts" generate /absolute/request.json /absolute/workspace/asset
+# Build edit.json with the attached files as shown in Edit below.
+bun "$SKILL/scripts/image.ts" edit /absolute/edit.json /absolute/workspace/asset
 ```
 
 The last argument is an output **prefix**, without an extension. The helper
@@ -104,7 +120,7 @@ Requests often take 15–70s. Use `--max-time 180`. For raw HTTP include the fra
 RESP=$(curl -sS --max-time 180 http://localhost:8317/v1/images/generations \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer dummy-not-used" \
-  -d "$(jq -n --arg p "Square 1:1. A red balloon on a wooden table, soft natural light" \
+  -d "$(jq -n --arg p 'Square 1:1. Original typographic composition. Interlock the letters of "PHASE SHIFT" in two precisely aligned rows of custom translucent letterforms. Preserve every counter and vary the optical density where strokes overlap. Set "FREQUENCY 440 Hz" in small monospaced type along the lower right baseline. No other text.' \
     '{model:"gpt-image-2.6-sunburst", prompt:$p, size:"2880x2880",
       quality:"max"}')")
 
@@ -129,9 +145,9 @@ Use `edit` whenever an existing image matters. Put the base first in `images`, t
 base64 < base.png | tr -d '\r\n' > base.b64
 base64 < reference.jpg | tr -d '\r\n' > ref.b64
 jq -n --rawfile b base.b64 --rawfile r ref.b64 \
-  '{prompt:"Keep image 1’s framing. Repaint its lighthouse using the palette of image 2.",
+  '{prompt:"Photograph the complete observatory from image 1 above a cloud deck at dawn. Preserve its dome geometry, catwalks and fasteners. Through the open control room door show the panel from image 2 with its exact labels and switch positions. Match the reflections on the panel glass to the low sun.", size:"16:9",
     images:[{image_url:("data:image/png;base64,"+$b)},{image_url:("data:image/jpeg;base64,"+$r)}]}' > edit.json
-bun "$SKILL/scripts/image.ts" edit edit.json /absolute/workspace/repaint
+bun "$SKILL/scripts/image.ts" edit edit.json /absolute/workspace/observatory
 # Optional masked variant on the same base.
 base64 < mask.png | tr -d '\r\n' > mask.b64
 jq --rawfile m mask.b64 '.mask={image_url:("data:image/png;base64,"+$m)}' edit.json > masked.json
@@ -211,12 +227,12 @@ save it. The request shape below applies to a backend that returns SVG.
 Example request file:
 
 ```json
-{"model":"gpt-image-2.6-sunburst","prompt":"A simple editable vector icon of a red balloon, clean paths and flat colors.","output_format":"svg","n":1,"quality":"max","complexity":"low"}
+{"model":"gpt-image-2.6-sunburst","prompt":"An original editable typographic emblem spelling 'ORBIT' with interwoven concentric strokes, precise tangencies, optically balanced spacing and individually editable letters.","output_format":"svg","n":1,"quality":"max","complexity":"high"}
 ```
 
 ```bash
 GPT_IMAGE_FEATURES=svg,complexity \
-  bun "$SKILL/scripts/image.ts" generate /absolute/svg-request.json /absolute/workspace/balloon
+  bun "$SKILL/scripts/image.ts" generate /absolute/svg-request.json /absolute/workspace/orbit
 ```
 
 SVG requires `n=1`. Omit streaming, `partial_images`, `output_compression`,
@@ -230,12 +246,12 @@ token rate, so there is no documented fixed total SVG price.
 ## Animated GIF (generations only, experimental opt-in)
 
 ```json
-{"model":"gpt-image-2.6-sunburst","prompt":"A red balloon gently bobbing up and down in a seamless loop, locked camera.","output_format":"gif","frame_count":9,"frame_duration_ms":200,"size":"auto"}
+{"model":"gpt-image-2.6-sunburst","prompt":"Seamless loop of two intricate fields of fine concentric lines rotating in opposite directions to form a traveling interference pattern. Lock the outer contour and return to the initial alignment without a duplicate frame.","output_format":"gif","frame_count":9,"frame_duration_ms":200,"size":"auto"}
 ```
 
 ```bash
 GPT_IMAGE_FEATURES=gif GPT_IMAGE_MAX_FRAMES=16 \
-  bun "$SKILL/scripts/image.ts" generate /absolute/gif-request.json /absolute/workspace/balloon
+  bun "$SKILL/scripts/image.ts" generate /absolute/gif-request.json /absolute/workspace/interference
 ```
 
 Through DroidProxy, GIF requests return HTTP 400 `GIF output is not enabled
@@ -255,11 +271,7 @@ action/pose, setting, style, composition, lighting/mood, visible details, and
 constraints. For complex work, use labeled sections. Keep requirements easy
 to read rather than relying on special prompt syntax.
 
-Quote required text exactly, specify its placement and typography, ask for no
-extra text, and verify spelling and legibility. For edits, say “change only X”
-and explicitly list what must stay the same. Identify each reference image by
-number and role (subject, style, clothing, or background). Make one change per
-edit and restate critical preservation constraints on every turn.
+For targeted revisions, say “change only X” and restate critical preservation constraints on every turn.
 
 Ground named people, brands, places, and “current/latest” facts with a web
 search first. For a named real person, edit from a real reference photo —
@@ -327,7 +339,7 @@ on an isolated subject and say so explicitly:
 
 - Isolated object, fully visible, generously padded
 - Actual fully transparent alpha
-- No backdrop, rectangle, plinth, cast shadow, watermark, or readable label text
+- No backdrop, rectangle, plinth, cast shadow or watermark. Preserve requested label text.
 - Preserve natural transparency, refraction, and fine material edges (glass, ribbon, fibers)
 
 Use `1:1` for icons, `2:3` for portrait product shots and `3:2` for landscape charts unless the brief specifies another shape. Check the saved file's dimensions and inspect small details at full resolution.
@@ -345,7 +357,7 @@ against the source before using the chart.
 
 **Icons, stickers, decorations.** Keep everything outside the tile, die-cut
 border, or sprig transparent — including gaps between branches and leaves.
-No text, watermark, or drop shadow.
+No unrequested text, watermark, or drop shadow.
 
 **Print-on-demand.** Generate the artwork and any blank garments as
 separate transparent PNGs. Keep open space *inside* the design transparent
